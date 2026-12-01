@@ -4,7 +4,9 @@ import {
   classifyContextZone,
   computeTtlRemainingMs,
   normalizePathLike,
+  resolveWorkspaceRoot,
   selectTargetSession,
+  toWorkspaceRelative,
   type SessionCandidate,
 } from "../src/sidecar/state.ts";
 
@@ -62,5 +64,28 @@ describe("sidecar state helpers", () => {
     const fallback = selectTargetSession(candidates, { workspaceUris: ["d:/other"] });
     expect(fallback.chosen?.conversationId).toBe("aaaa1111");
     expect(fallback.workspaceMatched).toBe(false);
+  });
+
+  test("ignora artefatos em .gemini/ e outliers para não colapsar workspaceRoot para %HOME%", () => {
+    const root = resolveWorkspaceRoot(
+      [],
+      [],
+      [
+        "c:\\Users\\dev\\.gemini\\antigravity\\brain\\1234\\task.md",
+        "c:\\Users\\dev\\Workspaces\\MyApp\\AGENTS.md",
+        "c:/Users/dev/Workspaces/MyApp/cases/sample/state.json",
+        "c:/Users/dev/Workspaces/MyApp/cases/sample/report.md",
+        "c:/Users/dev/Desktop/scratch.txt",
+      ],
+    );
+    expect(root).toBe("c:/Users/dev/Workspaces/MyApp");
+
+    expect(toWorkspaceRelative("c:\\Users\\dev\\Workspaces\\MyApp\\AGENTS.md", root)).toBe(
+      "AGENTS.md",
+    );
+    expect(
+      toWorkspaceRelative("c:/Users/dev/Workspaces/MyApp/cases/sample/state.json", root),
+    ).toBe("cases/sample/state.json");
+    expect(toWorkspaceRelative("Get-ChildItem -File", root)).toBe("Get-ChildItem -File");
   });
 });

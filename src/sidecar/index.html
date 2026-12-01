@@ -1,4 +1,6 @@
-
+<!doctype html>
+<html lang="en">
+<head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Context Inspector</title>
@@ -77,6 +79,11 @@
     .kpi-label { color: var(--ci-muted); font-size: 11px; font-weight: 500; }
     .kpi-val { font-size: 15px; font-weight: 700; margin-top: 3px; color: var(--ci-fg); }
     .kpi-sub { color: var(--ci-muted); font-size: 11px; margin-top: 2px; }
+    .ws-line {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--ci-muted);
+    }
     .tip {
       cursor: help;
       text-decoration: underline dotted color-mix(in srgb, var(--ci-fg) 35%, transparent);
@@ -119,6 +126,8 @@
       <option value="">Current Conversation</option>
     </select>
   </div>
+
+  <div id="workspaceBar" class="ws-line mono title-trunc hidden" title=""></div>
 
   <div id="emptyBox" class="card muted">Waiting for active conversation telemetry (gen_metadata)...</div>
 
@@ -211,7 +220,7 @@
       </table>
     </div>
     <div class="card">
-      <strong class="tip" title="Area Under the Curve: injected tokens multiplied by remaining turns in the session (quadratic cost).">Top Tools (AUC)</strong>
+      <strong class="tip" title="Area Under the Curve: injected tokens multiplied by remaining turns in the session (quadratic cost).">Top 10 Tools (AUC)</strong>
       <table style="margin-top:6px;">
         <colgroup>
           <col style="width: auto;" />
@@ -231,7 +240,7 @@
       </table>
     </div>
     <div class="card">
-      <strong class="tip" title="Largest single tool outputs ranked by cumulative quadratic cost (AUC).">Top 5 Injections</strong>
+      <strong class="tip" title="Largest single tool outputs ranked by cumulative quadratic cost (AUC). Paths are shown relative to the session workspace.">Top 10 Injections</strong>
       <table style="margin-top:6px;">
         <colgroup>
           <col style="width: 36px;" />
@@ -242,7 +251,7 @@
         <thead>
           <tr>
             <th class="tip" title="Turn where the payload entered the context">T#</th>
-            <th>Target</th>
+            <th>Target (Workspace Relative)</th>
             <th class="r tip" title="Tokens added to context by this step">Δ</th>
             <th class="r tip" title="Area Under the Curve: tokens × remaining turns in the session">AUC</th>
           </tr>
@@ -264,6 +273,31 @@
     const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
     }[c]));
+
+    function cleanPath(raw) {
+      let s = String(raw || "").trim();
+      if (s.toLowerCase().startsWith("file://")) {
+        try { s = decodeURIComponent(s.replace(/^file:\/\/\/?/i, "")); }
+        catch { s = s.replace(/^file:\/\/\/?/i, ""); }
+      }
+      s = s.replace(/\\/g, "/").replace(/\/+$/, "");
+      if (/^\/[a-zA-Z]:\//.test(s)) s = s.slice(1);
+      return s;
+    }
+
+    function toWorkspaceRelative(rawTarget, workspaceRoot) {
+      const target = String(rawTarget || "-").trim();
+      if (!workspaceRoot || !/^([a-zA-Z]:[\\/]|\/[^/\s]|file:\/\/)/i.test(target)) {
+        return target;
+      }
+      const normTarget = cleanPath(target);
+      const normRoot = cleanPath(workspaceRoot);
+      const lowerT = normTarget.toLowerCase();
+      const lowerR = normRoot.toLowerCase();
+      if (lowerT === lowerR) return ".";
+      if (lowerT.startsWith(lowerR + "/")) return normTarget.slice(normRoot.length + 1);
+      return normTarget;
+    }
 
     let activeTab = "live";
     let pinnedId = "";
@@ -366,6 +400,15 @@
 
     function render() {
       const s = lastState && lastState.session;
+      const wsBar = el("workspaceBar");
+      if (lastState && lastState.workspaceRoot) {
+        wsBar.textContent = `Workspace: ${lastState.workspaceRoot}`;
+        wsBar.title = lastState.workspaceRoot;
+        wsBar.classList.remove("hidden");
+      } else {
+        wsBar.classList.add("hidden");
+      }
+
       el("emptyBox").classList.toggle("hidden", !!s);
       el("viewLive").classList.toggle("hidden", !s || activeTab !== "live");
       el("viewTurns").classList.toggle("hidden", !s || activeTab !== "turns");
@@ -413,7 +456,7 @@
         }).join("");
         el("turnsBody").innerHTML = turnsHtml || '<tr><td colspan="5" class="muted">No turns</td></tr>';
 
-        const paretoHtml = (s.toolPareto || []).slice(0, 6).map((p) => `<tr>
+        const paretoHtml = (s.toolPareto || []).slice(0, 10).map((p) => `<tr>
           <td title="${esc(p.toolName)}">${esc(p.toolName)}</td>
           <td class="r">${p.calls}</td>
           <td class="r">+${fmtK(p.attributedDeltaTokens)}</td>
@@ -422,15 +465,13 @@
         el("paretoBody").innerHTML = paretoHtml || '<tr><td colspan="4" class="muted">No data</td></tr>';
 
         const injs = s.topInjections || s.injections || [];
-        const injHtml = injs.slice(0, 5).map((j) => {
+        const injHtml = injs.slice(0, 10).map((j) => {
           const rawTarget = String(j.target || j.toolName || "-");
-          const shortTarget = rawTarget.includes("\\") || rawTarget.includes("/")
-            ? rawTarget.split(/[\\/]/).pop()
-            : rawTarget;
+          const displayTarget = toWorkspaceRelative(rawTarget, lastState.workspaceRoot);
           const deltaVal = j.attributedDeltaTokens ?? j.deltaTokens ?? j.deltaInputTokens ?? 0;
           return `<tr>
             <td>${j.turnIdx ?? j.genIdx ?? "-"}</td>
-            <td title="${esc(rawTarget)}">${esc(shortTarget)}</td>
+            <td title="${esc(rawTarget)}">${esc(displayTarget)}</td>
             <td class="r">+${fmtK(deltaVal)}</td>
             <td class="r">${fmtK(j.quadraticTokenCost)}</td>
           </tr>`;

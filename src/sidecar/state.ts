@@ -13,6 +13,7 @@ export interface SessionCandidate {
 
 export interface SidecarStateResponse {
   session: SessionAnalysis | null;
+  workspaceRoot: string | null;
   contextLimit: number;
   currentContextTokens: number;
   zone: ContextZone;
@@ -27,7 +28,9 @@ export interface SidecarStateResponse {
   updatedAtMs: number;
 }
 
-export function normalizePathLike(raw: string): string {
+const NOISE_SEGMENTS = ["/.gemini/", "/appdata/", "/.cache/", "/.config/", "/tmp/", "/temp/"];
+
+export function cleanDisplayPath(raw: string): string {
   let s = raw.trim();
   if (s.toLowerCase().startsWith("file://")) {
     try {
@@ -38,7 +41,125 @@ export function normalizePathLike(raw: string): string {
   }
   s = s.replace(/\\/g, "/").replace(/\/+$/, "");
   if (/^\/[a-zA-Z]:\//.test(s)) s = s.slice(1);
-  return s.toLowerCase();
+  return s;
+}
+
+export function normalizePathLike(raw: string): string {
+  return cleanDisplayPath(raw).toLowerCase();
+}
+
+function isAbsoluteFilePath(raw: string): boolean {
+  const s = raw.trim();
+  return /^([a-zA-Z]:[\\/]|\/[^/\s]|file:\/\/)/i.test(s);
+}
+
+function isNoisePath(cleanedPath: string): boolean {
+  const lower = `/${cleanedPath.toLowerCase()}/`;
+  return NOISE_SEGMENTS.some((seg) => lower.includes(seg));
+}
+
+function isBareHomeDir(cleanedPath: string): boolean {
+  return /^([a-zA-Z]:\/users\/[^/]+|\/home\/[^/]+|\/users\/[^/]+)$/i.test(cleanedPath);
+}
+
+function joinParts(parts: string[]): string {
+  const joined = parts.join("/");
+  return /^[a-zA-Z]:/.test(joined) ? joined : `/${joined}`;
+}
+
+function inferProjectRoot(cleanedTargets: string[]): string | null {
+  const dirLists: string[][] = [];
+  for (const t of cleanedTargets) {
+    const parts = t.split("/").filter(Boolean);
+    if (parts.length < 2) continue;
+    dirLists.push(parts.slice(0, -1));
+  }
+  if (dirLists.length === 0) return null;
+
+  const first = dirLists[0]!;
+  let commonLen = first.length;
+  for (let i = 1; i < dirLists.length; i++) {
+    const cur = dirLists[i]!;
+    const max = Math.min(commonLen, cur.length);
+    let j = 0;
+    while (j < max && first[j]!.toLowerCase() === cur[j]!.toLowerCase()) j++;
+    commonLen = j;
+  }
+
+  if (commonLen >= 2) {
+    const candidate = joinParts(first.slice(0, commonLen));
+    if (!isBareHomeDir(candidate)) return candidate;
+  }
+
+  // Fallback por maioria: evita que 1 arquivo fora do projeto colapse a raiz para %HOME%
+  const counts = new Map<string, { display: string; depth: number; count: number }>();
+  for (const parts of dirLists) {
+    for (let depth = 3; depth <= parts.length; depth++) {
+      const display = joinParts(parts.slice(0, depth));
+      if (isBareHomeDir(display)) continue;
+      const key = display.toLowerCase();
+      const prev = counts.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        counts.set(key, { display, depth, count: 1 });
+      }
+    }
+  }
+
+  const threshold = Math.max(1, Math.ceil(dirLists.length * 0.6));
+  let best: { display: string; depth: number; count: number } | null = null;
+  for (const entry of counts.values()) {
+    if (entry.count < threshold) continue;
+    if (!best || entry.depth > best.depth || (entry.depth === best.depth && entry.count > best.count)) {
+      best = entry;
+    }
+  }
+  return best ? best.display : null;
+}
+
+export function resolveWorkspaceRoot(
+  sessionWorkspaces: string[],
+  activeWorkspaceUris: string[],
+  toolTargets: string[],
+): string | null {
+  const firstWs = sessionWorkspaces.map(cleanDisplayPath).find((w) => w.length > 0 && !isBareHomeDir(w));
+  if (firstWs) return firstWs;
+
+  const projectTargets = toolTargets
+    .filter(isAbsoluteFilePath)
+    .map(cleanDisplayPath)
+    .filter((p) => !isNoisePath(p));
+
+  for (const uri of activeWorkspaceUris) {
+    const root = cleanDisplayPath(uri);
+    if (!root || isBareHomeDir(root)) continue;
+    const lowerRoot = root.toLowerCase();
+    if (projectTargets.some((p) => p.toLowerCase().startsWith(`${lowerRoot}/`))) {
+      return root;
+    }
+  }
+
+  const inferred = inferProjectRoot(projectTargets);
+  if (inferred) return inferred;
+
+  const fallbackUri = activeWorkspaceUris.map(cleanDisplayPath).find((w) => w.length > 0);
+  return fallbackUri ?? null;
+}
+
+export function toWorkspaceRelative(target: string, workspaceRoot: string | null): string {
+  if (!target || !workspaceRoot || !isAbsoluteFilePath(target)) return target;
+
+  const normTarget = cleanDisplayPath(target);
+  const normRoot = cleanDisplayPath(workspaceRoot);
+  const lowerTarget = normTarget.toLowerCase();
+  const lowerRoot = normRoot.toLowerCase();
+
+  if (lowerTarget === lowerRoot) return ".";
+  if (lowerTarget.startsWith(`${lowerRoot}/`)) {
+    return normTarget.slice(normRoot.length + 1);
+  }
+  return normTarget;
 }
 
 export function classifyContextZone(tokens: number): ContextZone {

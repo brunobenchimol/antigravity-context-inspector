@@ -23,14 +23,27 @@ export interface ToolStepRecord {
   genIdxRef: number | null;
 }
 
+const PATH_KEYS = new Set(["Path", "path", "AbsolutePath", "TargetFile"]);
+const TARGET_KEYS = [
+  "Path",
+  "path",
+  "AbsolutePath",
+  "TargetFile",
+  "CommandLine",
+  "Query",
+  "ToolName",
+  "ServerName",
+] as const;
+
 function extractTarget(toolName: string, argsJson: string): string {
   if (!argsJson) return "";
   try {
     const parsed = JSON.parse(argsJson) as Record<string, unknown>;
-    for (const key of ["Path", "path", "AbsolutePath", "TargetFile", "CommandLine", "Query", "ToolName", "ServerName"]) {
+    for (const key of TARGET_KEYS) {
       const val = parsed[key];
       if (typeof val === "string" && val.length > 0) {
-        return val.length > 90 ? `${val.slice(0, 87)}...` : val;
+        if (PATH_KEYS.has(key)) return val;
+        return val.length > 120 ? `${val.slice(0, 117)}...` : val;
       }
     }
   } catch {

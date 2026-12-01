@@ -13,6 +13,7 @@ import {
 import {
   classifyContextZone,
   computeTtlRemainingMs,
+  resolveWorkspaceRoot,
   selectTargetSession,
   type SessionCandidate,
   type SidecarStateResponse,
@@ -95,6 +96,7 @@ function buildState(req: StateRequest): SidecarStateResponse {
   if (!chosen) {
     return {
       session: null,
+      workspaceRoot: null,
       contextLimit: 512_000,
       currentContextTokens: 0,
       zone: "SAUDAVEL",
@@ -110,6 +112,7 @@ function buildState(req: StateRequest): SidecarStateResponse {
   if (!raw || raw.genRows.length === 0) {
     return {
       session: null,
+      workspaceRoot: resolveWorkspaceRoot(chosen.workspaces, req?.workspaceUris ?? [], []),
       contextLimit: 512_000,
       currentContextTokens: 0,
       zone: "SAUDAVEL",
@@ -146,9 +149,15 @@ function buildState(req: StateRequest): SidecarStateResponse {
   const lastTurnRaw = genTurns[genTurns.length - 1];
   const currentContextTokens = lastTurn?.totalInputTokens ?? 0;
   const lastActivityMs = Math.max(latestStepTs, raw.fileMtimeMs);
+  const workspaceRoot = resolveWorkspaceRoot(
+    chosen.workspaces,
+    req?.workspaceUris ?? [],
+    toolSteps.map((st) => st.target),
+  );
 
   return {
     session,
+    workspaceRoot,
     contextLimit: lastTurnRaw?.contextLimitTokens || 512_000,
     currentContextTokens,
     zone: classifyContextZone(currentContextTokens),
@@ -171,6 +180,7 @@ app.api<StateRequest, SidecarStateResponse>("/api/state", (data) => {
     console.error("[agy-ctx-sidecar] buildState error:", err);
     return {
       session: null,
+      workspaceRoot: null,
       contextLimit: 512_000,
       currentContextTokens: 0,
       zone: "SAUDAVEL",
