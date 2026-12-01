@@ -1,0 +1,171 @@
+import type { AggregateReport, SessionAnalysis, RoutingBucketStats, RoutingComparisonReport } from "../core/analyzer.ts";
+
+const fmtNum = (n: number): string => n.toLocaleString("en-US");
+const fmtPct = (r: number): string => `${(r * 100).toFixed(1)}%`;
+const fmtKb = (b: number): string => `${(b / 1024).toFixed(1)} KB`;
+const shortId = (id: string): string => id.slice(0, 8);
+
+function renderRoutingTable(buckets: RoutingBucketStats[]): string[] {
+  const lines = [
+    "| Grupo | Sessões | Méd. Turnos | Méd. Pico | Total In | Fresh In | Cache % | Fresh/Turno | Busts (TTL) | Trocas (Cold) | Custo Cold Switch (% Fresh) |",
+    "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+  ];
+  for (const b of buckets) {
+    const coldCol =
+      b.totalColdStartSwitches > 0
+        ? `${fmtNum(b.coldStartFreshTokens)} (${fmtPct(b.coldStartShareOfFresh)})`
+        : "0 (0.0%)";
+    lines.push(
+      `| ${b.label} | ${b.sessionCount} | ${b.avgTurns} | ${fmtNum(b.avgPeakInput)} | ${fmtNum(b.totalInput)} | ${fmtNum(b.totalFreshInput)} | ${fmtPct(b.weightedCacheHitRatio)} | ${fmtNum(b.avgFreshPerTurn)} | ${b.totalCacheBusts} (${b.totalTtlCacheBusts}) | ${b.totalModelSwitches} (${b.totalColdStartSwitches}) | ${coldCol} |`,
+    );
+  }
+  return lines;
+}
+
+export function formatWorkspacesTable(counts: Map<string, number>): string {
+  const rows = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  const lines = ["| Workspace | Sessões |", "| :--- | ---: |"];
+  for (const [ws, count] of rows) {
+    lines.push(`| ${ws || "(sem workspace)"} | ${count} |`);
+  }
+  return lines.join("\n");
+}
+
+export function formatSessionInspectMd(s: SessionAnalysis): string {
+  const lines: string[] = [
+    `# Sessão \`${shortId(s.conversationId)}\` — ${s.title}`,
+    "",
+    `| Métrica | Valor |`,
+    `| :--- | ---: |`,
+    `| Turnos (\`gen_metadata\`) | ${s.turnCount} |`,
+    `| Turno 0 Fresh Input (Overhead Fixo) | ${fmtNum(s.turn0FreshInput)} (est. ${fmtNum(s.turn0EstimatedContext)}, gap ${fmtNum(s.turn0OverheadGap)}) |`,
+    `| Pico de Contexto | ${fmtNum(s.peakInputTokens)} |`,
+    `| Total Input (Fresh / Cache) | ${fmtNum(s.totalInput)} (${fmtNum(s.totalFreshInput)} / ${fmtNum(s.totalCacheRead)}) |`,
+    `| Cache Hit Ratio | ${fmtPct(s.cacheHitRatio)} |`,
+    `| Cache Busts (TTL ≥ 5min) | ${s.cacheBustCount} (${s.ttlCacheBustCount}) |`,
+    `| Compactações / Turnos >200k | ${s.compactionCount} / ${s.longContextTurns} |`,
+    `| Output (Thinking / Reply) | ${fmtNum(s.totalOutput)} (${fmtNum(s.totalThinking)} / ${fmtNum(s.totalOutput - s.totalThinking)}) |`,
+    "",
+    "## Pareto por Ferramenta (Custo Quadrático Estimado)",
+    "",
+    "| Ferramenta | Chamadas | Erros | Retorno | Δ Input Atribuído | Custo Quadrático (AUC) |",
+    "| :--- | ---: | ---: | ---: | ---: | ---: |",
+  ];
+
+  for (const p of s.toolPareto) {
+    lines.push(
+      `| \`${p.toolName}\` | ${p.calls} | ${p.errors} | ${fmtKb(p.totalResultBytes)} | ${fmtNum(p.attributedDeltaTokens)} | ${fmtNum(p.quadraticTokenCost)} |`,
+    );
+  }
+
+  lines.push(
+    "",
+    "## Top 10 Maiores Injeções (Área sob a Curva)",
+    "",
+    "| Turno | Ferramenta | Alvo | Retorno | Δ Tokens | Turnos Rest. | Custo Quadrático |",
+    "| ---: | :--- | :--- | ---: | ---: | ---: | ---: |",
+  );
+
+  for (const h of s.topInjections.slice(0, 10)) {
+    const spill = h.spilledToDisk ? " [spill]" : "";
+    lines.push(
+      `| ${h.genIdx} | \`${h.toolName}\` | \`${h.target.replace(/\|/g, "\\|")}\`${spill} | ${fmtKb(h.resultBytes)} | +${fmtNum(h.attributedDeltaTokens)} | ${h.remainingTurns} | ${fmtNum(h.quadraticTokenCost)} |`,
+    );
+  }
+
+  lines.push(
+    "",
+    "## Eventos Relevantes na Curva (Cache Busts / Compactações / Troca de Modelo)",
+    "",
+    "| Turno | Evento | Fresh In | Cache Read | Total In | Δ In | Gap | Modelo |",
+    "| ---: | :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
+  );
+
+  const notable = s.turns.filter((t) => t.event !== "NORMAL" || t.genIdx === 0);
+  for (const t of notable) {
+    const gapStr = t.gapFromPrevMs !== null ? `${Math.round(t.gapFromPrevMs / 1000)}s` : "-";
+    lines.push(
+      `| ${t.genIdx} | ${t.event} | ${fmtNum(t.freshInputTokens)} | ${fmtNum(t.cacheReadTokens)} | ${fmtNum(t.totalInputTokens)} | ${t.deltaInputTokens >= 0 ? "+" : ""}${fmtNum(t.deltaInputTokens)} | ${gapStr} | ${t.modelLabel} |`,
+    );
+  }
+
+  return lines.join("\n");
+}
+
+export function formatAggregateReportMd(r: AggregateReport): string {
+  const lines: string[] = [
+    `# Baseline Forense — Workspace \`${r.workspaceFilter || "ALL"}\` (${r.sessionCount} sessões)`,
+    "",
+    "| Indicador Consolidado | Valor |",
+    "| :--- | ---: |",
+    `| Turnos totais | ${fmtNum(r.totalTurns)} |`,
+    `| Total Input (Fresh / Cache) | ${fmtNum(r.totalInput)} (${fmtNum(r.totalFreshInput)} / ${fmtNum(r.totalCacheRead)}) |`,
+    `| Cache Hit Ratio Ponderado | ${fmtPct(r.weightedCacheHitRatio)} |`,
+    `| Média Turno 0 Fresh Input | ${fmtNum(r.avgTurn0FreshInput)} |`,
+    `| Média Pico de Contexto | ${fmtNum(r.avgPeakInput)} |`,
+    `| Cache Busts Totais (TTL ≥ 5min) | ${r.totalCacheBusts} (${r.totalTtlCacheBusts}) |`,
+    `| Compactações / Turnos >200k | ${r.totalCompactions} / ${r.totalLongContextTurns} |`,
+    "",
+    "## Sessões Analisadas",
+    "",
+    "| ID | Data | Turnos | T0 Fresh | Pico | Total In | Cache % | Busts (TTL) | Comp. | >200k | Título |",
+    "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
+  ];
+
+  for (const s of r.sessions) {
+    lines.push(
+      `| \`${shortId(s.conversationId)}\` | ${s.lastModifiedTime.slice(0, 10)} | ${s.turnCount} | ${fmtNum(s.turn0FreshInput)} | ${fmtNum(s.peakInputTokens)} | ${fmtNum(s.totalInput)} | ${fmtPct(s.cacheHitRatio)} | ${s.cacheBustCount} (${s.ttlCacheBustCount}) | ${s.compactionCount} | ${s.longContextTurns} | ${s.title.slice(0, 42).replace(/\|/g, "\\|")} |`,
+    );
+  }
+
+  lines.push(
+    "",
+    "## Pareto Global por Ferramenta (Custo Quadrático)",
+    "",
+    "| Ferramenta | Chamadas | Erros | Retorno | Δ Input Atribuído | Custo Quadrático (AUC) |",
+    "| :--- | ---: | ---: | ---: | ---: | ---: |",
+  );
+
+  for (const p of r.globalToolPareto) {
+    lines.push(
+      `| \`${p.toolName}\` | ${p.calls} | ${p.errors} | ${fmtKb(p.totalResultBytes)} | ${fmtNum(p.attributedDeltaTokens)} | ${fmtNum(p.quadraticTokenCost)} |`,
+    );
+  }
+
+  lines.push(
+    "",
+    "## Top 10 Injeções Globais",
+    "",
+    "| Sessão | Turno | Ferramenta | Alvo | Δ Tokens | Turnos Rest. | Custo Quadrático |",
+    "| :--- | ---: | :--- | :--- | ---: | ---: | ---: |",
+  );
+
+  for (const h of r.globalTopInjections.slice(0, 10)) {
+    lines.push(
+      `| \`${shortId(h.conversationId)}\` | ${h.genIdx} | \`${h.toolName}\` | \`${h.target.replace(/\|/g, "\\|")}\` | +${fmtNum(h.attributedDeltaTokens)} | ${h.remainingTurns} | ${fmtNum(h.quadraticTokenCost)} |`,
+    );
+  }
+
+  return lines.join("\n");
+}
+
+export function formatRoutingComparisonMd(r: RoutingComparisonReport): string {
+  const lines: string[] = [
+    `# Comparativo Orchestrator vs. Modelo Fixo — Workspace \`${r.workspaceFilter || "ALL"}\``,
+    "",
+    `Sessões varridas: **${r.scannedSessions}** | Incluídas (≥ ${r.minTurns} turnos): **${r.includedSessions}** | Descartadas (< ${r.minTurns} turnos): **${r.excludedShortSessions}**`,
+    "",
+    "## Visão Geral",
+    "",
+    ...renderRoutingTable(r.summaryBuckets),
+    "",
+    "## Comparativo Pareado por Faixa de Contexto (< 200k vs. ≥ 200k)",
+    "",
+    ...renderRoutingTable(r.peakMatchedBuckets),
+    "",
+    "## Quebra por Modelo Fixo",
+    "",
+    ...renderRoutingTable(r.fixedModelBreakdown),
+  ];
+  return lines.join("\n");
+}

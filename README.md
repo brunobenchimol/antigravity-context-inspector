@@ -1,0 +1,135 @@
+# Antigravity Context Inspector
+
+Ferramenta local de observabilidade e auditoria forense para sessões do **Google Antigravity App (2.x)**. Combina um **CLI forense offline** (análise em lote de sessões, comparativo Orchestrator vs. Modelo Fixo e Pareto de AUC) com uma **UI Extension / Sidecar nativa** (`AUX_PANE`) executada dentro do próprio Antigravity App.
+
+---
+
+## Garantias de Segurança e Arquitetura
+
+* **Zero dependências de runtime no plugin:** o sidecar é empacotado em um único `main.mjs` auditável e roda no runtime Node.js embutido do Antigravity usando apenas módulos nativos (`node:sqlite`, `node:fs`) e o `sidecar_sdk` oficial. Nenhum `node_modules` é instalado no host.
+* **Zero rede e zero telemetria:** nenhuma requisição externa, nenhum CDN no HTML, nenhum uso de OAuth ou CDP (`--remote-debugging-port`).
+* **Acesso estritamente *read-only* e sem *lock*:** o sidecar nunca abre diretamente os bancos ativos em `~/.gemini/antigravity/conversations/*.db`. A cada ciclo de leitura, copia o snapshot (`.db`, `-wal` e `-shm`) para `ANTIGRAVITY_EXECUTABLE_DATA_DIR` e abre apenas a cópia em modo `readOnly: true`.
+* **Núcleo único (`src/core/`):** o decodificador protobuf 64-bit, o detector de *Cache Bust* / *Model Switch* e o cálculo de AUC são compartilhados entre o CLI e o Sidecar.
+
+---
+
+## Instalação do Plugin (Sidecar Nativo no Antigravity App)
+
+### Instalação rápida em 1 frase (direto no Antigravity App)
+
+**Via GitHub Release (não exige Bun nem Node.js instalados):**
+> Instale o plugin `antigravity-context-inspector` a partir da última release de `https://github.com/brunobenchimol/antigravity-context-inspector`, valide o arquivo `SHA256SUMS.txt`, extraia o `.zip` em `~/.gemini/config/plugins/antigravity-context-inspector/` e me mostre o diff antes de habilitar o sidecar no `config.json`.
+
+**Via código-fonte (`git clone` — inclui o CLI forense):**
+> Clone `https://github.com/brunobenchimol/antigravity-context-inspector`, rode `bun run typecheck && bun test && bun run install:plugin` e me peça confirmação antes de habilitar o sidecar no `config.json`.
+
+
+### 1. Pré-requisitos de build
+* [Bun](https://bun.sh/) instalado no ambiente de desenvolvimento (WSL2, Linux, macOS ou Windows).
+* Google Antigravity App 2.22+ com suporte a UI Extensions.
+
+### 2. Validar e instalar
+No diretório do repositório:
+
+```bash
+bun run typecheck && bun test
+bun run install:plugin
+```
+
+O instalador detecta automaticamente o sistema operacional. Em ambientes **WSL2**, ele sonda simultaneamente o diretório `.gemini` do Windows e o do Linux, exibe a contagem de sessões (`.db`) de cada um e pergunta interativamente em qual destino instalar.
+
+Também é possível informar o destino diretamente:
+
+```bash
+bun run install:plugin -- --target /caminho/para/.gemini
+```
+
+### 3. Ativação manual (Opt-in)
+O instalador não altera automaticamente suas configurações globais. Adicione o bloco abaixo ao arquivo `~/.gemini/config/config.json` (no Windows: `%USERPROFILE%\.gemini\config\config.json`):
+
+```json
+{
+  "sidecars": {
+    "antigravity-context-inspector/monitor": {
+      "enabled": true
+    }
+  }
+}
+```
+
+Reinicie o Antigravity App e abra o painel em **⋮ → Plugins → Context Inspector**.
+
+> **Logs de diagnóstico do Sidecar:** `~/.gemini/antigravity/sidecar_data/antigravity-context-inspector/monitor/logs/`
+
+---
+
+## CLI Forense (Auditoria Offline)
+
+Para análise histórica entre sessões e validação de experimentos de engenharia de contexto:
+
+```bash
+# Verifica caminhos descobertos e integridade dos bancos locais
+bun run dev doctor
+
+# Lista workspaces encontrados nas sessões
+bun run dev workspaces
+
+# Relatório agregado das últimas sessões (padrão ou filtrado por workspace)
+bun run dev report --limit 10
+bun run dev report --workspace <project>
+
+# Autópsia detalhada turno a turno de uma sessão específica
+bun run dev inspect <conversation_id>
+
+# Comparativo Orchestrator (Multi-Modelo) vs. Modelo Fixo pareado por faixa (<200k vs. >=200k)
+bun run dev models
+bun run dev models --workspace <project>
+```
+
+---
+
+## Dicionário de Métricas (Interface do Monitor)
+
+A interface do Sidecar é padronizada em inglês para alinhar com os termos técnicos de LLMs e do Antigravity. Abaixo está a referência de cada indicador exibido nas abas **Live** e **Turns & AUC**:
+
+### Aba `Live`
+
+| Termo na UI | Significado |
+| :--- | :--- |
+| **Context Bar & Zones** | Ocupação atual da janela de contexto em relação ao limite do modelo:<br>• **`HEALTHY`** (`< 160k`): faixa segura.<br>• **`NEAR 200K`** (`160k–199k`): aproximação da troca de faixa.<br>• **`LONG-CTX ≥200K`** (`200k–299k`): faixa de contexto longo (maior consumo de cota).<br>• **`EVICTION ≥300K`** (`≥ 300k`): zona crítica com maior risco de despejo de cache (*eviction*). |
+| **Prompt Cache TTL (5 min idle)** | Cronômetro regressivo de **inatividade entre turnos** (não é o tempo total da sessão). Cada nova mensagem ou chamada de ferramenta zera o relógio para `05:00`. Se atingir `00:00` (`EXPIRED`), o próximo turno paga reidratação (*Fresh Input*) e volta a aquecer o cache. *(Diferente das janelas de renovação de cota de 5 horas / 7 dias do Antigravity.)* |
+| **Active Model** | Modelo utilizado no último turno registrado da sessão. |
+| **Switches (`X cold`)** | Quantidade de trocas de modelo dentro da mesma conversa (comum ao usar Orchestrator). **`cold`** indica quantas dessas trocas perderam o cache e forçaram o reprocessamento do histórico como *Fresh Input*. |
+| **Cache Hit (Global / Last)** | Percentual de tokens de entrada servidos a partir do *Prompt Cache*: acumulado da sessão inteira (`Global`) vs. turno mais recente (`Last`). |
+| **Busts (`X TTL`)** | Eventos de **Cache Bust** (perda abrupta de cache exigindo reprocessamento completo). **`TTL`** indica quantos ocorreram por pausa superior a 5 minutos; os demais ocorrem por troca de modelo, mutação no prefixo ou *eviction* sob contexto alto. |
+| **Total Input (`Fresh` \| `Cache`)** | Soma acumulada de tokens enviados ao modelo ao longo de todos os turnos da sessão, quebrada entre tokens cobrados integralmente (`Fresh`) e tokens lidos em cache (`Cache`). |
+| **Turns / Output** | Total de turnos de geração (`gen_metadata`) e tokens de saída gerados pelo modelo. |
+
+### Aba `Turns & AUC`
+
+| Termo na UI | Significado |
+| :--- | :--- |
+| **T#** | Índice sequencial do turno na sessão. |
+| **Event** | Classificação do turno (`NORMAL`, `CACHE_BUST`, `MODEL_SWITCH`, `COMPACTION`, etc.). |
+| **Fresh / Cache** | Tokens de entrada não cacheados (`Fresh`) e servidos do cache (`Cache`) naquele turno específico. |
+| **Δ / Δ In** | Crescimento líquido da janela de contexto (em tokens) atribuído àquele turno ou ferramenta. |
+| **AUC** | **Area Under the Curve (Custo Quadrático):** `tokens injetados × turnos restantes na sessão`. Como o histórico inteiro é reenviado a cada novo turno, ler um arquivo grande no turno 2 custa ordens de grandeza a mais do que lê-lo perto do fim da sessão. |
+| **Top Tools (AUC)** | Ranking das ferramentas (`read_file`, `run_command`, `edit_file`, etc.) que mais geraram tráfego acumulado na sessão. |
+| **Top 5 Injections** | Os 5 eventos individuais (arquivo ou comando) com maior custo quadrático (`AUC`) na sessão atual. |
+
+---
+
+## Estrutura do Projeto e Documentação
+
+```text
+antigravity-context-inspector/
+├── .agents/spec/                     # Especificações SDD (0001, 0002...)
+├── scripts/
+│   └── install-plugin.ts             # Build ESM e instalador interativo multiplataforma
+├── src/
+│   ├── core/                         # Parser protobuf, gen_metadata, steps e analyzer (zero deps)
+│   ├── storage/                      # Drivers SQLite read-only (bun:sqlite e node:sqlite + WAL)
+│   ├── cli/                          # Comandos forenses offline
+│   └── sidecar/                      # Backend SidecarApp, UI AUX_PANE e ícone SVG
+└── tests/                            # Testes determinísticos (bun test)
+```

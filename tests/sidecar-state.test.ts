@@ -1,0 +1,66 @@
+import { describe, expect, test } from "bun:test";
+import {
+  CACHE_TTL_MS,
+  classifyContextZone,
+  computeTtlRemainingMs,
+  normalizePathLike,
+  selectTargetSession,
+  type SessionCandidate,
+} from "../src/sidecar/state.ts";
+
+describe("sidecar state helpers", () => {
+  test("normaliza URIs file://, barras Windows e caixa", () => {
+    expect(normalizePathLike("file:///C%3A/Users/dev/Workspaces/My%20App/")).toBe(
+      "c:/users/dev/workspaces/my app",
+    );
+    expect(normalizePathLike("c:\\Users\\dev\\Workspaces\\My App")).toBe(
+      "c:/users/dev/workspaces/my app",
+    );
+  });
+
+  test("classifica zonas de contexto (160k / 200k / 300k)", () => {
+    expect(classifyContextZone(85_000)).toBe("SAUDAVEL");
+    expect(classifyContextZone(160_000)).toBe("APROXIMANDO_200K");
+    expect(classifyContextZone(200_000)).toBe("LONG_CONTEXT");
+    expect(classifyContextZone(300_000)).toBe("EVICTION_RISK");
+  });
+
+  test("calcula contagem regressiva do TTL de 5 minutos", () => {
+    const now = 1_000_000;
+    expect(computeTtlRemainingMs(now - 60_000, now)).toBe(CACHE_TTL_MS - 60_000);
+    expect(computeTtlRemainingMs(now - 350_000, now)).toBe(0);
+  });
+
+  test("prioriza conversa fixada, depois workspace aberto e por fim mais recente", () => {
+    const candidates: SessionCandidate[] = [
+      {
+        conversationId: "aaaa1111",
+        title: "Backend API",
+        mtimeMs: 2000,
+        workspaces: ["c:/Users/dev/Workspaces/backend-api"],
+      },
+      {
+        conversationId: "bbbb2222",
+        title: "Frontend Web",
+        mtimeMs: 1000,
+        workspaces: ["c:/Users/dev/Workspaces/frontend-web"],
+      },
+    ];
+
+    const byWs = selectTargetSession(candidates, {
+      workspaceUris: ["file:///C%3A/Users/dev/Workspaces/frontend-web"],
+    });
+    expect(byWs.chosen?.conversationId).toBe("bbbb2222");
+    expect(byWs.workspaceMatched).toBe(true);
+
+    const pinned = selectTargetSession(candidates, {
+      conversationId: "aaaa",
+      workspaceUris: ["file:///C%3A/Users/dev/Workspaces/frontend-web"],
+    });
+    expect(pinned.chosen?.conversationId).toBe("aaaa1111");
+
+    const fallback = selectTargetSession(candidates, { workspaceUris: ["d:/other"] });
+    expect(fallback.chosen?.conversationId).toBe("aaaa1111");
+    expect(fallback.workspaceMatched).toBe(false);
+  });
+});

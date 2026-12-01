@@ -1,0 +1,69 @@
+# AGENTS.md — Antigravity Context Inspector
+
+Instruções operacionais para agentes atuando neste repositório. Mantenha este arquivo enxuto e carregue specs em `.agents/spec/` apenas quando a tarefa exigir.
+
+---
+
+## 1. Mapa do Repositório
+
+```text
+.agents/spec/        # Especificações SDD (leia apenas a SPEC relevante à tarefa)
+scripts/             # install-plugin.ts (build ESM + instalador interativo multi-SO)
+src/core/            # Motor puro (protobuf 64-bit, gen_metadata, steps, analyzer) — ZERO deps
+src/storage/         # Drivers SQLite read-only (bun:sqlite para CLI; node:sqlite + WAL para Sidecar)
+src/cli/             # CLI forense offline (doctor, workspaces, report, inspect, models)
+src/sidecar/         # SidecarApp (main.ts), estado puro (state.ts), UI AUX_PANE (index.html, logo.svg)
+tests/               # Testes determinísticos (bun test)
+```
+
+---
+
+## 2. Invariantes Obrigatórias (Não Quebrar)
+
+1. **Zero dependências de runtime no plugin:** `src/sidecar/main.ts` empacota para um único `main.mjs` ESM (`minify: false`) usando apenas módulos nativos `node:*` e `sidecar_sdk` (externos). Nunca introduzir `node_modules` no pacote distribuído.
+2. **Zero rede e zero telemetria:** nenhuma chamada HTTP externa, nenhum CDN em `index.html`, nenhum uso de OAuth ou CDP (`--remote-debugging-port`).
+3. **Acesso estritamente *read-only* e sem *lock*:** nunca abrir diretamente `conversations/*.db` ativos sem copiar o snapshot (`.db`, `-wal`, `-shm`) para `ANTIGRAVITY_EXECUTABLE_DATA_DIR` (ou `os.tmpdir()`) e abrir apenas a cópia com `readOnly: true`.
+4. **Núcleo único (`src/core/`):** não duplicar lógica de parser protobuf, detecção de *Cache Bust* / *Model Switch* ou cálculo de AUC entre CLI e Sidecar.
+5. **Idioma e UI:** toda a interface do Sidecar (`index.html`, badges, tooltips) deve permanecer em **inglês**; variáveis CSS próprias devem usar prefixo `--ci-*` derivadas de `--foreground` para preservar contraste em Light e Dark mode.
+6. **Opt-in explícito:** nunca modificar `~/.gemini/config/config.json` silenciosamente sem mostrar o bloco/diff e obter aprovação explícita do usuário.
+
+---
+
+## 3. Padrões de Engenharia (SDD)
+
+* **Spec-First:** novas funcionalidades ou mudanças arquiteturais exigem uma SPEC numerada em `.agents/spec/NNNN-nome.spec` aprovada antes da implementação.
+* **Teto modular:** manter arquivos-fonte em **≤ 500 linhas**. Extrair lógica pura (como `src/sidecar/state.ts`) para viabilizar testes unitários sem acoplar ao runtime do host.
+* **Micro-commits atômicos:** um commit por unidade coesa (`feat(...)`, `fix(...)`, `docs(...)`).
+* **Uso econômico de contexto:** ao explorar múltiplos arquivos, prefira leitura cirúrgica ou delegação read-only via `invoke_subagent`. Não releia arquivos grandes já presentes no histórico.
+
+---
+
+## 4. Gate de Verificação (Obrigatório Antes de Concluir)
+
+```bash
+bun run typecheck   # tsc --noEmit (strict + noUncheckedIndexedAccess) — 0 erros
+bun test            # 100% dos testes passando sem SKIP
+bun run build:plugin
+```
+
+Para instalar localmente no Antigravity App após validar:
+
+```bash
+bun run install:plugin
+```
+
+---
+
+## 5. Protocolo para Instalação Agêntica (Usuário Final)
+
+Se um usuário pedir para instalar este plugin a partir do repositório ou de uma GitHub Release:
+1. **Via Release:** baixar o `.zip` do plugin e `SHA256SUMS.txt`, validar o hash SHA-256 e extrair em `~/.gemini/config/plugins/antigravity-context-inspector/`.
+2. **Via Source (`git clone`):** rodar `bun run typecheck && bun test && bun run install:plugin`.
+3. **Ativação:** exibir o trecho necessário em `~/.gemini/config/config.json` (`"antigravity-context-inspector/monitor": { "enabled": true }`) e pedir confirmação antes de editar o arquivo.
+
+---
+
+## 6. Ponteiros sob Demanda
+
+* Fundação do CLI e formato protobuf: `.agents/spec/0001-initial-foundation.spec`
+* Arquitetura do Sidecar e UI Extension: `.agents/spec/0002-antigravity-sidecar-ui.spec`

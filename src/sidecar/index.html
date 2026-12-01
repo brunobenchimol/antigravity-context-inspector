@@ -1,0 +1,483 @@
+
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Context Inspector</title>
+  <script src="/preload.js"></script>
+  <style>
+    :root {
+      --ci-bg: var(--background, #141417);
+      --ci-panel: var(--card, #1c1d22);
+      --ci-fg: var(--foreground, #e8e9ed);
+      --ci-muted: color-mix(in srgb, var(--ci-fg) 65%, transparent);
+      --ci-border: color-mix(in srgb, var(--ci-fg) 15%, transparent);
+      --ci-track: color-mix(in srgb, var(--ci-fg) 10%, transparent);
+      --ci-ok: #16a34a;
+      --ci-warn: #d97706;
+      --ci-high: #ea580c;
+      --ci-danger: #dc2626;
+      --ci-accent: #2563eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+      font-size: 12px;
+      color: var(--ci-fg);
+      background: var(--ci-bg);
+    }
+    .row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+    .between { justify-content: space-between; }
+    .col { display: flex; flex-direction: column; gap: 10px; }
+    .card {
+      background: var(--ci-panel);
+      border: 1px solid var(--ci-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      min-width: 0;
+    }
+    select, button {
+      background: var(--ci-panel);
+      color: var(--ci-fg);
+      border: 1px solid var(--ci-border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    select { width: 100%; }
+    .tabs { display: flex; gap: 6px; }
+    .tab.active {
+      border-color: var(--ci-accent);
+      color: var(--ci-accent);
+      font-weight: 600;
+    }
+    .badge {
+      flex-shrink: 0;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .b-ok { background: color-mix(in srgb, var(--ci-ok) 18%, transparent); color: var(--ci-ok); }
+    .b-warn { background: color-mix(in srgb, var(--ci-warn) 20%, transparent); color: var(--ci-warn); }
+    .b-high { background: color-mix(in srgb, var(--ci-high) 20%, transparent); color: var(--ci-high); }
+    .b-danger { background: color-mix(in srgb, var(--ci-danger) 20%, transparent); color: var(--ci-danger); }
+    .bar-bg {
+      height: 10px;
+      background: var(--ci-track);
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 8px 0;
+    }
+    .bar-fill { height: 100%; width: 0%; transition: width .25s ease; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .kpi-label { color: var(--ci-muted); font-size: 11px; font-weight: 500; }
+    .kpi-val { font-size: 15px; font-weight: 700; margin-top: 3px; color: var(--ci-fg); }
+    .kpi-sub { color: var(--ci-muted); font-size: 11px; margin-top: 2px; }
+    .tip {
+      cursor: help;
+      text-decoration: underline dotted color-mix(in srgb, var(--ci-fg) 35%, transparent);
+      text-underline-offset: 2px;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .muted { color: var(--ci-muted); }
+    .title-trunc {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
+    th, td {
+      padding: 5px 6px;
+      border-bottom: 1px solid var(--ci-border);
+      text-align: left;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    th { color: var(--ci-muted); font-weight: 600; }
+    th.r, td.r { text-align: right; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body class="col">
+  <div class="row between">
+    <div class="tabs">
+      <button id="tabLive" class="tab active" type="button">Live</button>
+      <button id="tabTurns" class="tab" type="button">Turns &amp; AUC</button>
+    </div>
+    <span id="statusDot" class="muted mono" title="Last telemetry poll timestamp">...</span>
+  </div>
+
+  <div class="row">
+    <select id="sessionSelect" aria-label="Monitored conversation">
+      <option value="">Current Conversation</option>
+    </select>
+  </div>
+
+  <div id="emptyBox" class="card muted">Waiting for active conversation telemetry (gen_metadata)...</div>
+
+  <div id="viewLive" class="col hidden">
+    <div class="card">
+      <div class="row between">
+        <strong id="sessionTitle" class="title-trunc" title="">-</strong>
+        <span
+          id="zoneBadge"
+          class="badge b-ok"
+          title="Context thresholds: <160k Healthy | 160k-199k Near 200k | 200k-299k Long-Context | >=300k Cache Eviction risk"
+        >HEALTHY</span>
+      </div>
+      <div class="bar-bg"><div id="ctxBar" class="bar-fill"></div></div>
+      <div class="row between mono">
+        <span id="ctxNumbers" title="Current turn total input tokens / model context window limit">0 / 512,000</span>
+        <span id="ctxPct">0.0%</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <span
+          class="kpi-label tip"
+          title="Prompt cache idle countdown between turns. Resets to 05:00 on every turn or tool call. Separate from 5h/7d quota windows."
+        >Prompt Cache TTL (5 min idle)</span>
+        <span id="ttlBadge" class="badge b-ok">WARM</span>
+      </div>
+      <div id="ttlClock" class="kpi-val mono">05:00</div>
+      <div id="ttlSub" class="kpi-sub">-</div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div
+          class="kpi-label tip"
+          title="Model used in the latest turn. Cold switches occur when changing models misses prompt cache and re-ingests the full history."
+        >Active Model</div>
+        <div id="kpiModel" class="kpi-val title-trunc" title="">-</div>
+        <div id="kpiSwitches" class="kpi-sub">0 switches (0 cold)</div>
+      </div>
+      <div class="card">
+        <div
+          class="kpi-label tip"
+          title="Share of input tokens served from prompt cache (session total / latest turn). Busts count full cache misses (TTL = >5 min idle)."
+        >Cache Hit (Global / Last)</div>
+        <div id="kpiCache" class="kpi-val mono">0.0%</div>
+        <div id="kpiBusts" class="kpi-sub">0 busts (0 TTL)</div>
+      </div>
+      <div class="card">
+        <div
+          class="kpi-label tip"
+          title="Cumulative input tokens sent across all turns in this session, split between uncached Fresh Input and cached reads."
+        >Total Input</div>
+        <div id="kpiTotalIn" class="kpi-val mono">0</div>
+        <div id="kpiFreshCache" class="kpi-sub mono">Fresh: 0 | Cache: 0</div>
+      </div>
+      <div class="card">
+        <div
+          class="kpi-label tip"
+          title="Total model generation turns recorded and cumulative output tokens generated."
+        >Turns / Output</div>
+        <div id="kpiTurns" class="kpi-val mono">0</div>
+        <div id="kpiOutput" class="kpi-sub mono">Output: 0</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="viewTurns" class="col hidden">
+    <div class="card">
+      <strong>Last 12 Turns</strong>
+      <table style="margin-top:6px;">
+        <colgroup>
+          <col style="width: 36px;" />
+          <col style="width: auto;" />
+          <col style="width: 64px;" />
+          <col style="width: 64px;" />
+          <col style="width: 64px;" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th class="tip" title="Generation turn index">T#</th>
+            <th class="tip" title="Turn classification (NORMAL, CACHE_BUST, MODEL_SWITCH, COMPACTION)">Event</th>
+            <th class="r tip" title="Uncached input tokens billed at full rate in this turn">Fresh</th>
+            <th class="r tip" title="Input tokens served from prompt cache in this turn">Cache</th>
+            <th class="r tip" title="Net context growth (delta input tokens) in this turn">Δ</th>
+          </tr>
+        </thead>
+        <tbody id="turnsBody" class="mono"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <strong class="tip" title="Area Under the Curve: injected tokens multiplied by remaining turns in the session (quadratic cost).">Top Tools (AUC)</strong>
+      <table style="margin-top:6px;">
+        <colgroup>
+          <col style="width: auto;" />
+          <col style="width: 52px;" />
+          <col style="width: 72px;" />
+          <col style="width: 72px;" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Tool</th>
+            <th class="r">Calls</th>
+            <th class="r tip" title="Total context growth attributed to this tool">Δ In</th>
+            <th class="r tip" title="Area Under the Curve: tokens × remaining turns in the session">AUC</th>
+          </tr>
+        </thead>
+        <tbody id="paretoBody" class="mono"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <strong class="tip" title="Largest single tool outputs ranked by cumulative quadratic cost (AUC).">Top 5 Injections</strong>
+      <table style="margin-top:6px;">
+        <colgroup>
+          <col style="width: 36px;" />
+          <col style="width: auto;" />
+          <col style="width: 68px;" />
+          <col style="width: 72px;" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th class="tip" title="Turn where the payload entered the context">T#</th>
+            <th>Target</th>
+            <th class="r tip" title="Tokens added to context by this step">Δ</th>
+            <th class="r tip" title="Area Under the Curve: tokens × remaining turns in the session">AUC</th>
+          </tr>
+        </thead>
+        <tbody id="injBody" class="mono"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+    const fmtK = (n) => {
+      const v = Number(n || 0);
+      if (Math.abs(v) >= 1_000_000) return (v / 1_000_000).toFixed(2) + "M";
+      if (Math.abs(v) >= 1_000) return (v / 1_000).toFixed(1) + "k";
+      return String(v);
+    };
+    const fmtPct = (r) => (Number(r || 0) * 100).toFixed(1) + "%";
+    const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[c]));
+
+    let activeTab = "live";
+    let pinnedId = "";
+    let lastState = null;
+
+    const el = (id) => document.getElementById(id);
+
+    function setTab(tab) {
+      activeTab = tab;
+      el("tabLive").classList.toggle("active", tab === "live");
+      el("tabTurns").classList.toggle("active", tab === "turns");
+      render();
+    }
+
+    el("tabLive").addEventListener("click", () => setTab("live"));
+    el("tabTurns").addEventListener("click", () => setTab("turns"));
+    el("sessionSelect").addEventListener("change", (e) => {
+      pinnedId = e.target.value;
+      pollState();
+    });
+
+    function zoneStyle(zone) {
+      if (zone === "EVICTION_RISK") return { cls: "b-danger", color: "var(--ci-danger)", label: "EVICTION ≥300K" };
+      if (zone === "LONG_CONTEXT") return { cls: "b-high", color: "var(--ci-high)", label: "LONG-CTX ≥200K" };
+      if (zone === "APROXIMANDO_200K") return { cls: "b-warn", color: "var(--ci-warn)", label: "NEAR 200K" };
+      return { cls: "b-ok", color: "var(--ci-ok)", label: "HEALTHY" };
+    }
+
+    async function detectActiveConversationId() {
+      const params = new URLSearchParams(window.location.search);
+      const fromUrl = params.get("conversationId") || params.get("conversation_id") || params.get("cascadeId");
+      if (fromUrl) return fromUrl;
+
+      const sc = window.sidecar;
+      if (!sc) return undefined;
+
+      for (const fn of ["getConversationId", "getActiveConversationId", "getCurrentConversationId"]) {
+        if (typeof sc[fn] === "function") {
+          try {
+            const val = await sc[fn]();
+            if (typeof val === "string" && val.trim()) return val.trim();
+          } catch {}
+        }
+      }
+      for (const key of ["conversationId", "activeConversationId", "cascadeId"]) {
+        if (typeof sc[key] === "string" && sc[key].trim()) return sc[key].trim();
+      }
+      if (sc.agent && typeof sc.agent.conversationId === "string" && sc.agent.conversationId.trim()) {
+        return sc.agent.conversationId.trim();
+      }
+      return undefined;
+    }
+
+    function updateTtlClock() {
+      if (!lastState || !lastState.session) return;
+      const elapsed = Date.now() - lastState.updatedAtMs;
+      const rem = Math.max(0, lastState.ttlRemainingMs - elapsed);
+      const sec = Math.ceil(rem / 1000);
+      const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+      const ss = String(sec % 60).padStart(2, "0");
+      el("ttlClock").textContent = rem <= 0 ? "00:00" : `${mm}:${ss}`;
+
+      const badge = el("ttlBadge");
+      if (rem <= 0) {
+        badge.className = "badge b-danger";
+        badge.textContent = "EXPIRED";
+        el("ttlSub").textContent = "Next turn rehydrates prompt cache (Fresh Input)";
+      } else if (sec <= 60) {
+        badge.className = "badge b-warn";
+        badge.textContent = "< 1 MIN";
+        el("ttlSub").textContent = "Warning: prompt cache window about to expire";
+      } else {
+        badge.className = "badge b-ok";
+        badge.textContent = "WARM";
+        el("ttlSub").textContent = "Cache warm (5 min timer resets on every turn)";
+      }
+    }
+
+    function syncSelector(recent, activeSession) {
+      const sel = el("sessionSelect");
+      const current = sel.value;
+      const currentLabel = activeSession && !pinnedId
+        ? `Current Conversation — ${activeSession.conversationId.slice(0, 8)} (${activeSession.title})`
+        : "Current Conversation";
+
+      sel.innerHTML = "";
+      const first = document.createElement("option");
+      first.value = "";
+      first.textContent = currentLabel;
+      sel.appendChild(first);
+
+      for (const item of recent || []) {
+        const opt = document.createElement("option");
+        opt.value = item.conversationId;
+        opt.textContent = `${item.conversationId.slice(0, 8)} — ${item.title}`;
+        sel.appendChild(opt);
+      }
+      sel.value = current;
+    }
+
+    function render() {
+      const s = lastState && lastState.session;
+      el("emptyBox").classList.toggle("hidden", !!s);
+      el("viewLive").classList.toggle("hidden", !s || activeTab !== "live");
+      el("viewTurns").classList.toggle("hidden", !s || activeTab !== "turns");
+      if (!s) return;
+
+      const z = zoneStyle(lastState.zone);
+      const ratio = Math.min(1, lastState.currentContextTokens / (lastState.contextLimit || 512000));
+      const fullTitle = `${s.conversationId.slice(0, 8)} — ${s.title}`;
+      el("sessionTitle").textContent = fullTitle;
+      el("sessionTitle").title = fullTitle;
+      el("zoneBadge").className = `badge ${z.cls}`;
+      el("zoneBadge").textContent = z.label;
+      el("ctxBar").style.width = `${(ratio * 100).toFixed(1)}%`;
+      el("ctxBar").style.background = z.color;
+      el("ctxNumbers").textContent = `${fmt(lastState.currentContextTokens)} / ${fmt(lastState.contextLimit)}`;
+      el("ctxPct").textContent = fmtPct(ratio);
+
+      const lastTurn = s.turns[s.turns.length - 1];
+      const lastRatio = lastTurn && lastTurn.totalInputTokens > 0
+        ? lastTurn.cacheReadTokens / lastTurn.totalInputTokens : 0;
+
+      const modelName = lastTurn ? lastTurn.modelLabel : "-";
+      el("kpiModel").textContent = modelName;
+      el("kpiModel").title = modelName;
+      el("kpiSwitches").textContent = `${s.modelSwitchCount} switches (${s.modelSwitchColdStarts} cold)`;
+      el("kpiCache").textContent = `${fmtPct(s.cacheHitRatio)} / ${fmtPct(lastRatio)}`;
+      el("kpiBusts").textContent = `${s.cacheBustCount} busts (${s.ttlCacheBustCount} TTL)`;
+      el("kpiTotalIn").textContent = fmtK(s.totalInput);
+      el("kpiFreshCache").textContent = `Fresh: ${fmtK(s.totalFreshInput)} | Cache: ${fmtK(s.totalCacheRead)}`;
+      el("kpiTurns").textContent = String(s.turnCount);
+      el("kpiOutput").textContent = `Output: ${fmtK(s.totalOutput)}`;
+
+      updateTtlClock();
+
+      if (activeTab === "turns") {
+        const turnsHtml = s.turns.slice(-12).reverse().map((t) => {
+          const sign = t.deltaInputTokens >= 0 ? "+" : "";
+          return `<tr>
+            <td>${t.genIdx}</td>
+            <td title="${esc(t.event)}">${esc(t.event)}</td>
+            <td class="r">${fmtK(t.freshInputTokens)}</td>
+            <td class="r">${fmtK(t.cacheReadTokens)}</td>
+            <td class="r">${sign}${fmtK(t.deltaInputTokens)}</td>
+          </tr>`;
+        }).join("");
+        el("turnsBody").innerHTML = turnsHtml || '<tr><td colspan="5" class="muted">No turns</td></tr>';
+
+        const paretoHtml = (s.toolPareto || []).slice(0, 6).map((p) => `<tr>
+          <td title="${esc(p.toolName)}">${esc(p.toolName)}</td>
+          <td class="r">${p.calls}</td>
+          <td class="r">+${fmtK(p.attributedDeltaTokens)}</td>
+          <td class="r">${fmtK(p.quadraticTokenCost)}</td>
+        </tr>`).join("");
+        el("paretoBody").innerHTML = paretoHtml || '<tr><td colspan="4" class="muted">No data</td></tr>';
+
+        const injs = s.topInjections || s.injections || [];
+        const injHtml = injs.slice(0, 5).map((j) => {
+          const rawTarget = String(j.target || j.toolName || "-");
+          const shortTarget = rawTarget.includes("\\") || rawTarget.includes("/")
+            ? rawTarget.split(/[\\/]/).pop()
+            : rawTarget;
+          const deltaVal = j.attributedDeltaTokens ?? j.deltaTokens ?? j.deltaInputTokens ?? 0;
+          return `<tr>
+            <td>${j.turnIdx ?? j.genIdx ?? "-"}</td>
+            <td title="${esc(rawTarget)}">${esc(shortTarget)}</td>
+            <td class="r">+${fmtK(deltaVal)}</td>
+            <td class="r">${fmtK(j.quadraticTokenCost)}</td>
+          </tr>`;
+        }).join("");
+        el("injBody").innerHTML = injHtml || '<tr><td colspan="4" class="muted">No injections</td></tr>';
+      }
+    }
+
+    async function pollState() {
+      try {
+        let workspaceUris = [];
+        if (window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
+          workspaceUris = (await window.sidecar.getWorkspaceUris()) || [];
+        }
+        const activeConversationId = await detectActiveConversationId();
+        const sc = window.sidecar;
+        const preloadProbe = !activeConversationId
+          ? {
+              href: window.location.href,
+              sidecarKeys: sc ? Object.keys(sc) : [],
+              agentKeys: sc && sc.agent ? Object.keys(sc.agent) : [],
+            }
+          : undefined;
+
+        const fetcher = sc && sc.fetch ? sc.fetch : window.fetch;
+        const res = await fetcher("/api/state", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            conversationId: pinnedId || undefined,
+            activeConversationId,
+            workspaceUris,
+            preloadProbe,
+          }),
+        });
+        lastState = await res.json();
+        syncSelector(lastState.recentSessions, lastState.session);
+        el("statusDot").textContent = new Date().toLocaleTimeString();
+        render();
+      } catch {
+        el("statusDot").textContent = "error";
+      }
+    }
+
+    pollState();
+    setInterval(pollState, 3000);
+    setInterval(updateTtlClock, 1000);
+  </script>
+</body>
+</html>

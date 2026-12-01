@@ -1,0 +1,19 @@
+{
+  "name": "antigravity-context-inspector",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": {
+    "agy-ctx": "./src/cli/index.ts"
+  },
+  "scripts": {
+    "dev": "bun run src/cli/index.ts",
+    "test": "bun test",
+    "typecheck": "bunx tsc --noEmit",
+    "build:plugin": "bun run scripts/install-plugin.ts",
+    "install:plugin": "bun run scripts/install-plugin.ts --install"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.7.0"
+  }
+}
