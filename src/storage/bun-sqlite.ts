@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
-import { existsSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type RawGenRow,
@@ -9,16 +10,48 @@ import {
   parseWorkspaceUris,
 } from "./driver.ts";
 
-export function openBunReadOnlyDb(dbPath: string): ReadOnlyDb {
-  const uri = `file:${dbPath}?mode=ro&immutable=1`;
-  let db: Database;
+function copySnapshotToTmp(dbPath: string): { snapDir: string; snapDb: string } {
+  const snapDir = mkdtempSync(join(tmpdir(), "agy-ctx-cli-"));
+  const snapDb = join(snapDir, "snapshot.db");
+
   try {
-    db = new Database(uri, { readonly: true });
-  } catch {
-    db = new Database(dbPath, { readonly: true });
+    copyFileSync(dbPath, snapDb);
+    for (const suffix of ["-wal", "-shm"]) {
+      const src = `${dbPath}${suffix}`;
+      if (existsSync(src)) {
+        try {
+          copyFileSync(src, `${snapDb}${suffix}`);
+        } catch {
+          // Ignora se o host finalizou checkpoint durante a cópia
+        }
+      }
+    }
+    return { snapDir, snapDb };
+  } catch (err) {
+    rmSync(snapDir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+export function openBunReadOnlyDb(dbPath: string): ReadOnlyDb {
+  const { snapDir, snapDb } = copySnapshotToTmp(dbPath);
+  let db: Database;
+
+  try {
+    try {
+      db = new Database(snapDb, { readonly: true });
+    } catch {
+      // Fallback apenas sobre a cópia isolada em /tmp caso o -shm precise ser reconstruído a partir do -wal
+      db = new Database(snapDb);
+    }
+  } catch (err) {
+    rmSync(snapDir, { recursive: true, force: true });
+    throw err;
   }
 
-return {
+  let closed = false;
+
+  return {
     all<T extends object>(sql: string, params: unknown[] = []): T[] {
       return db.query(sql).all(...(params as [])) as T[];
     },
@@ -26,7 +59,13 @@ return {
       return (db.query(sql).get(...(params as [])) as T | null) ?? null;
     },
     close(): void {
-      db.close();
+      if (closed) return;
+      closed = true;
+      try {
+        db.close();
+      } finally {
+        rmSync(snapDir, { recursive: true, force: true });
+      }
     },
   };
 }
