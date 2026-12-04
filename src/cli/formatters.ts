@@ -1,4 +1,5 @@
 import type { AggregateReport, SessionAnalysis, RoutingBucketStats, RoutingComparisonReport } from "../core/analyzer.ts";
+import type { TtlCurveReport, TtlCurveStratum } from "../core/ttl-curve.ts";
 
 const fmtNum = (n: number): string => n.toLocaleString("en-US");
 const fmtPct = (r: number): string => `${(r * 100).toFixed(1)}%`;
@@ -167,5 +168,49 @@ export function formatRoutingComparisonMd(r: RoutingComparisonReport): string {
     "",
     ...renderRoutingTable(r.fixedModelBreakdown),
   ];
+  return lines.join("\n");
+}
+
+function renderTtlStratumTable(stratum: TtlCurveStratum, subtitle: string): string[] {
+  const lines = [
+    `## ${stratum.label}`,
+    "",
+    `${subtitle} — Transições: **${fmtNum(stratum.totalTransitions)}** | Sessões únicas: **${fmtNum(stratum.uniqueSessions)}**`,
+    "",
+    "| Bucket | Janela | N | Sessões | Hits | Partials | Misses | Hit Rate | Mediana Ret. | Amostra |",
+    "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
+  ];
+
+  for (const b of stratum.buckets) {
+    const hitRateStr = b.transitions > 0 ? fmtPct(b.hitRate) : "-";
+    const medianStr = b.transitions > 0 ? fmtPct(b.medianRetention) : "-";
+    const sampleNote = b.lowSample ? "[low sample]" : "ok";
+    lines.push(
+      `| \`${b.bucket}\` | ${b.rangeLabel} | ${fmtNum(b.transitions)} | ${fmtNum(b.uniqueSessions)} | ${fmtNum(b.hits)} | ${fmtNum(b.partials)} | ${fmtNum(b.misses)} | ${hitRateStr} | ${medianStr} | ${sampleNote} |`,
+    );
+  }
+  return lines;
+}
+
+export function formatTtlCurveMd(r: TtlCurveReport): string {
+  const ex = r.excludedCounts;
+  const totalExcluded =
+    ex.modelSwitch +
+    ex.modelFilterMismatch +
+    ex.belowMinPrevTokens +
+    ex.compactionOrTruncation +
+    ex.invalidGap;
+
+  const lines: string[] = [
+    `# Curva Empírica de TTL do Prompt Cache`,
+    "",
+    `Workspace: \`${r.workspaceFilter}\` | Modelo: \`${r.modelFilter}\` | Prefixo mín.: **${fmtNum(r.minPrevTokens)}** tokens | Limiar low sample: **N < ${r.lowSampleThreshold}**`,
+    `Sessões varridas: **${fmtNum(r.scannedSessions)}** | Sessões com transições limpas: **${fmtNum(r.sessionsWithTransitions)}** | Transições limpas: **${fmtNum(r.totalTransitions)}** | Descartadas: **${fmtNum(totalExcluded)}** (switch=${fmtNum(ex.modelSwitch)}, filtro_modelo=${fmtNum(ex.modelFilterMismatch)}, prefixo<min=${fmtNum(ex.belowMinPrevTokens)}, compact/trunc=${fmtNum(ex.compactionOrTruncation)}, gap_inválido=${fmtNum(ex.invalidGap)})`,
+    "",
+    ...renderTtlStratumTable(r.under200k, "Decaimento temporal puro"),
+    "",
+    ...renderTtlStratumTable(r.atOrAbove200k, "Tempo + pressão de eviction"),
+  ];
+
   return lines.join("\n");
 }

@@ -2,6 +2,7 @@
 import { aggregateSessions, analyzeSession, compareRoutingModes, type SessionAnalysis } from "../core/analyzer.ts";
 import { parseGenMetadata } from "../core/gen-metadata.ts";
 import { parseToolStep } from "../core/steps.ts";
+import { analyzeTtlCurve } from "../core/ttl-curve.ts";
 import { loadConversationRaw, loadSessionSummaries } from "../storage/bun-sqlite.ts";
 import { discoverAntigravityPaths, probeAntigravityCandidates } from "../storage/discovery.ts";
 import type { SessionSummary } from "../storage/driver.ts";
@@ -10,11 +11,14 @@ import {
   formatSessionInspectMd,
   formatWorkspacesTable,
   formatRoutingComparisonMd,
+  formatTtlCurveMd,
 } from "./formatters.ts";
 
 interface CliFlags {
   workspace: string;
+  model: string;
   last: number;
+  limit?: number;
   format: "md" | "json";
   dataDir?: string;
   includeSubagents: boolean;
@@ -22,29 +26,44 @@ interface CliFlags {
   hasExplicitLast: boolean;
 }
 
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback;
+}
+
 function parseArgs(argv: string[]): { cmd: string; positional: string[]; flags: CliFlags } {
   const positional: string[] = [];
-  const flags: CliFlags = { workspace: "", last: 10, format: "md", includeSubagents: false, minTurns: 5, hasExplicitLast: false };
+  const flags: CliFlags = {
+    workspace: "",
+    model: "",
+    last: 10,
+    format: "md",
+    includeSubagents: false,
+    minTurns: 5,
+    hasExplicitLast: false,
+  };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--workspace" && argv[i + 1]) {
       flags.workspace = argv[++i]!;
-    } else if (arg === "--last" && argv[i + 1]) {
-      flags.last = Math.max(1, Number(argv[++i]!) || 10);
+    } else if (arg === "--model" && argv[i + 1]) {
+      flags.model = argv[++i]!;
+    } else if ((arg === "--last" || arg === "--limit") && argv[i + 1]) {
+      const n = parsePositiveInt(argv[++i], 10);
+      flags.last = n;
+      flags.limit = n;
+      flags.hasExplicitLast = true;
     } else if (arg === "--format" && argv[i + 1]) {
       flags.format = argv[++i] === "json" ? "json" : "md";
     } else if (arg === "--data-dir" && argv[i + 1]) {
       flags.dataDir = argv[++i]!;
     } else if (arg === "--include-subagents") {
       flags.includeSubagents = true;
+    } else if (arg === "--min-turns" && argv[i + 1]) {
+      flags.minTurns = parsePositiveInt(argv[++i], 5);
     } else if (!arg.startsWith("-")) {
       positional.push(arg);
-    } else if (arg === "--last" && argv[i + 1]) {
-    flags.last = Math.max(1, Number(argv[++i]!) || 10);
-    flags.hasExplicitLast = true;
-    } else if (arg === "--min-turns" && argv[i + 1]) {
-    flags.minTurns = Math.max(1, Number(argv[++i]!) || 5);
     }
   }
 
@@ -83,6 +102,23 @@ function runSessionAnalysis(
   );
 }
 
+function analyzeMatchedSessions(
+  conversationsDir: string,
+  sessions: SessionSummary[],
+  flags: CliFlags,
+  limit?: number,
+): SessionAnalysis[] {
+  const matched = filterSessions(sessions, flags);
+  const maxSessions = limit ?? matched.length;
+  const analyses: SessionAnalysis[] = [];
+  for (const s of matched) {
+    if (analyses.length >= maxSessions) break;
+    const a = runSessionAnalysis(conversationsDir, s);
+    if (a) analyses.push(a);
+  }
+  return analyses;
+}
+
 function main(): void {
   const { cmd, positional, flags } = parseArgs(process.argv.slice(2));
   if (cmd === "help" || cmd === "--help" || cmd === "-h") {
@@ -93,7 +129,9 @@ Comandos:
   sessions [--workspace <filtro>] [--last 10]     Lista sessões filtradas com resumo de tokens
   inspect <conversation_id|prefixo>               Curva detalhada e Pareto de uma sessão
   report [--workspace <filtro>] [--last 10]       Relatório consolidado de baseline
-  models [--workspace <filtro>] [--min-turns 5]
+  models [--workspace <filtro>] [--min-turns 5]   Comparativo Orchestrator vs. Modelo Fixo
+  ttl-curve [--model <texto>] [--workspace <filtro>] [--limit <n>]
+                                                  Curva empírica de TTL do Prompt Cache
 
 Opções:
   --format md|json       Formato de saída (padrão: md)
@@ -161,29 +199,33 @@ Opções:
   }
 
   if (cmd === "models") {
-     const matched = filterSessions(sessions, flags);
-     const limit = flags.hasExplicitLast ? flags.last : matched.length;
-     const analyses: SessionAnalysis[] = [];
-     for (const s of matched) {
-        if (analyses.length >= limit) break;
-        const a = runSessionAnalysis(paths.conversationsDir, s);
-        if (a) analyses.push(a);
-     }
-     const report = compareRoutingModes(flags.workspace || "ALL", analyses, flags.minTurns);
-     console.log(
-        flags.format === "json" ? JSON.stringify(report, null, 2) : formatRoutingComparisonMd(report),
-     );
-     return;
+    const analyses = analyzeMatchedSessions(
+      paths.conversationsDir,
+      sessions,
+      flags,
+      flags.hasExplicitLast ? flags.last : undefined,
+    );
+    const report = compareRoutingModes(flags.workspace || "ALL", analyses, flags.minTurns);
+    console.log(
+      flags.format === "json" ? JSON.stringify(report, null, 2) : formatRoutingComparisonMd(report),
+    );
+    return;
+  }
+
+  if (cmd === "ttl-curve") {
+    const analyses = analyzeMatchedSessions(paths.conversationsDir, sessions, flags, flags.limit);
+    const report = analyzeTtlCurve(analyses, {
+      workspaceFilter: flags.workspace || "ALL",
+      modelFilter: flags.model || undefined,
+    });
+    console.log(
+      flags.format === "json" ? JSON.stringify(report, null, 2) : formatTtlCurveMd(report),
+    );
+    return;
   }
 
   if (cmd === "sessions" || cmd === "report") {
-    const matched = filterSessions(sessions, flags);
-    const analyses: SessionAnalysis[] = [];
-    for (const s of matched) {
-      if (analyses.length >= flags.last) break;
-      const a = runSessionAnalysis(paths.conversationsDir, s);
-      if (a) analyses.push(a);
-    }
+    const analyses = analyzeMatchedSessions(paths.conversationsDir, sessions, flags, flags.last);
     const report = aggregateSessions(flags.workspace || "ALL", analyses);
     if (flags.format === "json") {
       console.log(JSON.stringify(report, null, 2));

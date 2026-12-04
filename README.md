@@ -84,6 +84,10 @@ bun run dev inspect <conversation_id>
 # Comparativo Orchestrator (Multi-Modelo) vs. Modelo Fixo pareado por faixa (<200k vs. >=200k)
 bun run dev models
 bun run dev models --workspace <project>
+
+# Curva empírica de sobrevivência do Prompt Cache por janela de inatividade (<200k vs. >=200k)
+bun run dev ttl-curve
+bun run dev ttl-curve --model hydrogen --workspace <project> --limit 50
 ```
 
 ---
