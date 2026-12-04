@@ -13,6 +13,7 @@ import {
   formatRoutingComparisonMd,
   formatTtlCurveMd,
 } from "./formatters.ts";
+import { parseWatchArgs, runWatchCommand } from "./watch.ts";
 
 interface CliFlags {
   workspace: string;
@@ -119,8 +120,9 @@ function analyzeMatchedSessions(
   return analyses;
 }
 
-function main(): void {
-  const { cmd, positional, flags } = parseArgs(process.argv.slice(2));
+async function main(): Promise<void> {
+  const rawArgv = process.argv.slice(2);
+  const { cmd, positional, flags } = parseArgs(rawArgv);
   if (cmd === "help" || cmd === "--help" || cmd === "-h") {
     console.log(`Uso: agy-ctx <comando> [opções]
 
@@ -132,11 +134,26 @@ Comandos:
   models [--workspace <filtro>] [--min-turns 5]   Comparativo Orchestrator vs. Modelo Fixo
   ttl-curve [--model <texto>] [--workspace <filtro>] [--limit <n>]
                                                   Curva empírica de TTL do Prompt Cache
+  watch [--interval 10] [--limit 5] [--workspace <filtro>] [--sessions <id1,id2>] [--once]
+                                                  Radar ao vivo multi-sessão no terminal
 
 Opções:
   --format md|json       Formato de saída (padrão: md)
   --data-dir <caminho>   Sobrescreve o diretório ~/.gemini/antigravity
   --include-subagents    Inclui subtrajetórias no filtro de sessões`);
+    return;
+  }
+
+  if (cmd === "watch") {
+    let watchOpts;
+    try {
+      watchOpts = parseWatchArgs(rawArgv);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+    const paths = discoverAntigravityPaths(watchOpts.dataDir);
+    await runWatchCommand(paths.summariesDb, paths.conversationsDir, watchOpts);
     return;
   }
 
@@ -239,4 +256,4 @@ Opções:
   process.exit(1);
 }
 
-main();
+void main();

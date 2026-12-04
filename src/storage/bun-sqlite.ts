@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,6 +9,32 @@ import {
   type SessionSummary,
   parseWorkspaceUris,
 } from "./driver.ts";
+
+export interface DbFileSignature {
+  signature: string;
+  fileMtimeMs: number;
+}
+
+export function statDbSignature(dbPath: string): DbFileSignature | null {
+  try {
+    const dbStat = statSync(dbPath);
+    let walMtimeMs = 0;
+    let walSize = 0;
+    try {
+      const walStat = statSync(`${dbPath}-wal`);
+      walMtimeMs = walStat.mtimeMs;
+      walSize = walStat.size;
+    } catch {
+      // -wal pode não existir quando não há transações pendentes
+    }
+    return {
+      signature: `${dbStat.mtimeMs}:${dbStat.size}|${walMtimeMs}:${walSize}`,
+      fileMtimeMs: Math.max(dbStat.mtimeMs, walMtimeMs),
+    };
+  } catch {
+    return null;
+  }
+}
 
 function copySnapshotToTmp(dbPath: string): { snapDir: string; snapDb: string } {
   const snapDir = mkdtempSync(join(tmpdir(), "agy-ctx-cli-"));
@@ -123,9 +149,10 @@ export function loadSessionSummaries(summariesDbPath: string): {
 export function loadConversationRaw(
   conversationsDir: string,
   conversationId: string,
-): { genRows: RawGenRow[]; stepRows: RawStepRow[] } | null {
+): { genRows: RawGenRow[]; stepRows: RawStepRow[]; fileMtimeMs: number } | null {
   const dbPath = join(conversationsDir, `${conversationId}.db`);
-  if (!existsSync(dbPath)) return null;
+  const sig = statDbSignature(dbPath);
+  if (!sig) return null;
 
   const db = openBunReadOnlyDb(dbPath);
   try {
@@ -139,7 +166,7 @@ export function loadConversationRaw(
       FROM steps
       ORDER BY idx ASC
     `);
-    return { genRows, stepRows };
+    return { genRows, stepRows, fileMtimeMs: sig.fileMtimeMs };
   } finally {
     db.close();
   }

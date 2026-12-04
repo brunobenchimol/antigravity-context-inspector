@@ -88,6 +88,12 @@ bun run dev models --workspace <project>
 # Curva empírica de sobrevivência do Prompt Cache por janela de inatividade (<200k vs. >=200k)
 bun run dev ttl-curve
 bun run dev ttl-curve --model hydrogen --workspace <project> --limit 50
+
+# Radar ao vivo multi-sessão no terminal (baixo I/O com cache por assinatura .db/-wal)
+bun run dev watch
+bun run dev watch --interval 15 --limit 3 --max-idle 60 --workspace <project>
+bun run dev watch --max-idle 0 --once
+bun run dev watch --sessions <id1,id2> --once
 ```
 
 ---

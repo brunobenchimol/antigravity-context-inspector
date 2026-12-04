@@ -1,8 +1,33 @@
 import type { SessionAnalysis } from "../core/analyzer.ts";
+import {
+  CACHE_TTL_MS,
+  DEFAULT_CONTEXT_LIMIT,
+  classifyContextZone,
+  computeContextUsageRatio,
+  computeIdleMs,
+  computeLastActivityMs,
+  computeLatestStepTs,
+  computeLiveSessionMetrics,
+  computeTtlRemainingMs,
+  formatContextZoneLabel,
+  type ContextZone,
+  type LiveSessionMetrics,
+} from "../core/live-metrics.ts";
 
-export const CACHE_TTL_MS = 300_000;
-
-export type ContextZone = "SAUDAVEL" | "APROXIMANDO_200K" | "LONG_CONTEXT" | "EVICTION_RISK";
+export {
+  CACHE_TTL_MS,
+  DEFAULT_CONTEXT_LIMIT,
+  classifyContextZone,
+  computeContextUsageRatio,
+  computeIdleMs,
+  computeLastActivityMs,
+  computeLatestStepTs,
+  computeLiveSessionMetrics,
+  computeTtlRemainingMs,
+  formatContextZoneLabel,
+  type ContextZone,
+  type LiveSessionMetrics,
+};
 
 export interface SessionCandidate {
   conversationId: string;
@@ -160,18 +185,6 @@ export function toWorkspaceRelative(target: string, workspaceRoot: string | null
     return normTarget.slice(normRoot.length + 1);
   }
   return normTarget;
-}
-
-export function classifyContextZone(tokens: number): ContextZone {
-  if (tokens >= 300_000) return "EVICTION_RISK";
-  if (tokens >= 200_000) return "LONG_CONTEXT";
-  if (tokens >= 160_000) return "APROXIMANDO_200K";
-  return "SAUDAVEL";
-}
-
-export function computeTtlRemainingMs(lastActivityMs: number, nowMs = Date.now()): number {
-  if (lastActivityMs <= 0) return 0;
-  return Math.max(0, CACHE_TTL_MS - Math.max(0, nowMs - lastActivityMs));
 }
 
 export function selectTargetSession(
