@@ -1,8 +1,11 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReadOnlyDb } from "./driver.ts";
+import { statDbSignature, type DbFileSignature } from "./wal-signature.ts";
+
+export { statDbSignature as statDbSignatureNode, type DbFileSignature };
 
 export interface RawGenRow {
   idx: number;
@@ -59,9 +62,12 @@ function copyWalSnapshot(srcDb: string, dstDb: string): number {
   copyFileSync(srcDb, dstDb);
   for (const suffix of ["-wal", "-shm"]) {
     const src = `${srcDb}${suffix}`;
-    if (existsSync(src)) {
+    if (!existsSync(src)) continue;
+    try {
       mtimeMs = Math.max(mtimeMs, statSync(src).mtimeMs);
       copyFileSync(src, `${dstDb}${suffix}`);
+    } catch {
+      // Ignore if host completed a WAL checkpoint mid-copy
     }
   }
   return mtimeMs;
@@ -86,9 +92,11 @@ export function openNodeSqliteReadOnly(dbPath: string): ReadOnlyDb {
 export interface RecentDbEntry {
   conversationId: string;
   mtimeMs: number;
+  signature: string;
 }
 
-export function listRecentConversationsNode(conversationsDir: string, limit = 15): RecentDbEntry[] {
+/** Lists all `.db` conversations in `conversationsDir`, sorted newest first. */
+export function listAllConversationsNode(conversationsDir: string): RecentDbEntry[] {
   if (!existsSync(conversationsDir)) return [];
   const entries: RecentDbEntry[] = [];
 
@@ -96,34 +104,49 @@ export function listRecentConversationsNode(conversationsDir: string, limit = 15
     if (!file.endsWith(".db")) continue;
     const id = file.slice(0, -3);
     const dbPath = join(conversationsDir, file);
-    const walPath = `${dbPath}-wal`;
-    try {
-      let mtimeMs = statSync(dbPath).mtimeMs;
-      if (existsSync(walPath)) {
-        mtimeMs = Math.max(mtimeMs, statSync(walPath).mtimeMs);
-      }
-      entries.push({ conversationId: id, mtimeMs });
-    } catch {
-      // Ignora arquivo transitório
+    const sig = statDbSignature(dbPath);
+    if (sig) {
+      entries.push({ conversationId: id, mtimeMs: sig.fileMtimeMs, signature: sig.signature });
     }
   }
 
-  return entries.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, limit);
+  return entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
+export function listRecentConversationsNode(conversationsDir: string, limit = 15): RecentDbEntry[] {
+  return listAllConversationsNode(conversationsDir).slice(0, Math.max(0, limit));
+}
+
+export interface LiveConversationRaw {
+  genRows: RawGenRow[];
+  stepRows: RawStepRow[];
+  fileMtimeMs: number;
+  signature: string;
+}
+
+/**
+ * Reads a conversation strictly through an isolated WAL snapshot copy opened
+ * in read-only mode, tolerating per-session errors and always cleaning up in finally.
+ */
 export function loadConversationLiveNode(
   conversationsDir: string,
   conversationId: string,
   snapDir = resolveSidecarSnapDir(),
-): { genRows: RawGenRow[]; stepRows: RawStepRow[]; fileMtimeMs: number } | null {
+): LiveConversationRaw | null {
   const srcDb = join(conversationsDir, `${conversationId}.db`);
-  if (!existsSync(srcDb)) return null;
+  const sig = statDbSignature(srcDb);
+  if (!sig) return null;
 
-  const dstDb = join(snapDir, `${conversationId}.db`);
-  const fileMtimeMs = copyWalSnapshot(srcDb, dstDb);
-  const db = openNodeSqliteReadOnly(dstDb);
+  let sessionSnapDir: string | null = null;
+  let db: ReadOnlyDb | null = null;
 
   try {
+    mkdirSync(snapDir, { recursive: true });
+    sessionSnapDir = mkdtempSync(join(snapDir, "snap-"));
+    const dstDb = join(sessionSnapDir, "snapshot.db");
+    const snapMtimeMs = copyWalSnapshot(srcDb, dstDb);
+    db = openNodeSqliteReadOnly(dstDb);
+
     const genRows = db.all<RawGenRow>(
       "SELECT idx, data FROM gen_metadata WHERE data IS NOT NULL ORDER BY idx ASC",
     );
@@ -134,9 +157,23 @@ export function loadConversationLiveNode(
       FROM steps
       ORDER BY idx ASC
     `);
-    return { genRows, stepRows, fileMtimeMs };
+    return {
+      genRows,
+      stepRows,
+      fileMtimeMs: Math.max(sig.fileMtimeMs, snapMtimeMs),
+      signature: sig.signature,
+    };
+  } catch {
+    return null;
   } finally {
-    db.close();
+    try {
+      db?.close();
+    } catch {
+      // Ignore close error on broken snapshot
+    }
+    if (sessionSnapDir) {
+      rmSync(sessionSnapDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -157,40 +194,51 @@ export function loadSummaryHintsNode(
   const map = new Map<string, SummaryHint>();
   if (!existsSync(summariesDbPath)) return map;
 
-  const dstDb = join(snapDir, "conversation_summaries.db");
-  try {
-    copyWalSnapshot(summariesDbPath, dstDb);
-    const db = openNodeSqliteReadOnly(dstDb);
-    try {
-      const tables = db.all<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-      );
-      for (const { name } of tables) {
-        const cols = db.all<{ name: string }>(`PRAGMA table_info("${name}")`).map((c) => c.name);
-        const idCol = cols.find((c) => c === "conversation_id" || c === "id");
-        const titleCol = cols.find((c) => c === "title" || c === "summary");
-        const wsCol = cols.find((c) => c === "workspace" || c === "workspace_uri" || c === "workspaces");
-        if (!idCol || !titleCol) continue;
+  let summarySnapDir: string | null = null;
+  let db: ReadOnlyDb | null = null;
 
-        const sql = wsCol
-          ? `SELECT "${idCol}" AS id, "${titleCol}" AS title, "${wsCol}" AS ws FROM "${name}"`
-          : `SELECT "${idCol}" AS id, "${titleCol}" AS title FROM "${name}"`;
-        const rows = db.all<{ id: unknown; title: unknown; ws?: unknown }>(sql);
-        for (const r of rows) {
-          if (typeof r.id !== "string" || typeof r.title !== "string") continue;
-          const workspaces =
-            typeof r.ws === "string" && r.ws.trim()
-              ? r.ws.split(/[,\n]/).map((w) => w.trim()).filter(Boolean)
-              : [];
-          map.set(r.id, { conversationId: r.id, title: r.title, workspaces });
-        }
-        if (map.size > 0) break;
+  try {
+    mkdirSync(snapDir, { recursive: true });
+    summarySnapDir = mkdtempSync(join(snapDir, "summaries-"));
+    const dstDb = join(summarySnapDir, "conversation_summaries.db");
+    copyWalSnapshot(summariesDbPath, dstDb);
+    db = openNodeSqliteReadOnly(dstDb);
+
+    const tables = db.all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+    );
+    for (const { name } of tables) {
+      const cols = db.all<{ name: string }>(`PRAGMA table_info("${name}")`).map((c) => c.name);
+      const idCol = cols.find((c) => c === "conversation_id" || c === "id");
+      const titleCol = cols.find((c) => c === "title" || c === "summary");
+      const wsCol = cols.find((c) => c === "workspace" || c === "workspace_uri" || c === "workspaces");
+      if (!idCol || !titleCol) continue;
+
+      const sql = wsCol
+        ? `SELECT "${idCol}" AS id, "${titleCol}" AS title, "${wsCol}" AS ws FROM "${name}"`
+        : `SELECT "${idCol}" AS id, "${titleCol}" AS title FROM "${name}"`;
+      const rows = db.all<{ id: unknown; title: unknown; ws?: unknown }>(sql);
+      for (const r of rows) {
+        if (typeof r.id !== "string" || typeof r.title !== "string") continue;
+        const workspaces =
+          typeof r.ws === "string" && r.ws.trim()
+            ? r.ws.split(/[,\n]/).map((w) => w.trim()).filter(Boolean)
+            : [];
+        map.set(r.id, { conversationId: r.id, title: r.title, workspaces });
       }
-    } finally {
-      db.close();
+      if (map.size > 0) break;
     }
   } catch {
     // Fallback silencioso: UI usa ID curto da conversa
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close error on broken snapshot
+    }
+    if (summarySnapDir) {
+      rmSync(summarySnapDir, { recursive: true, force: true });
+    }
   }
   return map;
 }

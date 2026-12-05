@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,32 +9,9 @@ import {
   type SessionSummary,
   parseWorkspaceUris,
 } from "./driver.ts";
+import { statDbSignature, type DbFileSignature } from "./wal-signature.ts";
 
-export interface DbFileSignature {
-  signature: string;
-  fileMtimeMs: number;
-}
-
-export function statDbSignature(dbPath: string): DbFileSignature | null {
-  try {
-    const dbStat = statSync(dbPath);
-    let walMtimeMs = 0;
-    let walSize = 0;
-    try {
-      const walStat = statSync(`${dbPath}-wal`);
-      walMtimeMs = walStat.mtimeMs;
-      walSize = walStat.size;
-    } catch {
-      // -wal pode não existir quando não há transações pendentes
-    }
-    return {
-      signature: `${dbStat.mtimeMs}:${dbStat.size}|${walMtimeMs}:${walSize}`,
-      fileMtimeMs: Math.max(dbStat.mtimeMs, walMtimeMs),
-    };
-  } catch {
-    return null;
-  }
-}
+export { statDbSignature, type DbFileSignature };
 
 function copySnapshotToTmp(dbPath: string): { snapDir: string; snapDb: string } {
   const snapDir = mkdtempSync(join(tmpdir(), "agy-ctx-cli-"));

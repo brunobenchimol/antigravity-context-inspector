@@ -103,6 +103,50 @@ function runSessionAnalysis(
   );
 }
 
+export interface SessionScanResult {
+  analyses: SessionAnalysis[];
+  attempted: number;
+  skippedEmpty: number;
+  skippedErrors: number;
+  failedConversationIds: string[];
+}
+
+/**
+ * Scans matched sessions wrapping each DB read/parse in an individual try/catch
+ * so corrupted or transient `.db` files are counted and skipped instead of aborting.
+ */
+export function scanSessionsResilient(
+  conversationsDir: string,
+  matchedSessions: SessionSummary[],
+  limit?: number,
+  analyzeOne: (dir: string, summary: SessionSummary) => SessionAnalysis | null = runSessionAnalysis,
+): SessionScanResult {
+  const maxSessions = limit ?? matchedSessions.length;
+  const analyses: SessionAnalysis[] = [];
+  const failedConversationIds: string[] = [];
+  let attempted = 0;
+  let skippedEmpty = 0;
+  let skippedErrors = 0;
+
+  for (const s of matchedSessions) {
+    if (analyses.length >= maxSessions) break;
+    attempted += 1;
+    try {
+      const a = analyzeOne(conversationsDir, s);
+      if (a) {
+        analyses.push(a);
+      } else {
+        skippedEmpty += 1;
+      }
+    } catch {
+      skippedErrors += 1;
+      failedConversationIds.push(s.conversationId);
+    }
+  }
+
+  return { analyses, attempted, skippedEmpty, skippedErrors, failedConversationIds };
+}
+
 function analyzeMatchedSessions(
   conversationsDir: string,
   sessions: SessionSummary[],
@@ -110,14 +154,7 @@ function analyzeMatchedSessions(
   limit?: number,
 ): SessionAnalysis[] {
   const matched = filterSessions(sessions, flags);
-  const maxSessions = limit ?? matched.length;
-  const analyses: SessionAnalysis[] = [];
-  for (const s of matched) {
-    if (analyses.length >= maxSessions) break;
-    const a = runSessionAnalysis(conversationsDir, s);
-    if (a) analyses.push(a);
-  }
-  return analyses;
+  return scanSessionsResilient(conversationsDir, matched, limit).analyses;
 }
 
 async function main(): Promise<void> {
@@ -230,11 +267,17 @@ Opções:
   }
 
   if (cmd === "ttl-curve") {
-    const analyses = analyzeMatchedSessions(paths.conversationsDir, sessions, flags, flags.limit);
-    const report = analyzeTtlCurve(analyses, {
+    const matched = filterSessions(sessions, flags);
+    const scan = scanSessionsResilient(paths.conversationsDir, matched, flags.limit);
+    const report = analyzeTtlCurve(scan.analyses, {
       workspaceFilter: flags.workspace || "ALL",
       modelFilter: flags.model || undefined,
     });
+    if (scan.skippedErrors > 0) {
+      console.error(
+        `Aviso: ${scan.skippedErrors} sessão(ões) ilegível(is) ignorada(s) em ttl-curve.`,
+      );
+    }
     console.log(
       flags.format === "json" ? JSON.stringify(report, null, 2) : formatTtlCurveMd(report),
     );
@@ -256,4 +299,6 @@ Opções:
   process.exit(1);
 }
 
-void main();
+if (import.meta.main) {
+  void main();
+}
