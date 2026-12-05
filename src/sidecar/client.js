@@ -1,0 +1,420 @@
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+const fmtK = (n) => {
+  const v = Number(n || 0);
+  if (Math.abs(v) >= 1_000_000) return (v / 1_000_000).toFixed(2) + "M";
+  if (Math.abs(v) >= 1_000) return (v / 1_000).toFixed(1) + "k";
+  return String(v);
+};
+const fmtPct = (r) => (Number(r || 0) * 100).toFixed(1) + "%";
+const esc = (s) =>
+  String(s || "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[c]));
+const el = (id) => document.getElementById(id);
+
+function cleanPath(raw) {
+  let s = String(raw || "").trim();
+  if (s.toLowerCase().startsWith("file://")) {
+    try {
+      s = decodeURIComponent(s.replace(/^file:\/\/\/?/i, ""));
+    } catch {
+      s = s.replace(/^file:\/\/\/?/i, "");
+    }
+  }
+  s = s.replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^\/[a-zA-Z]:\//.test(s) ? s.slice(1) : s;
+}
+
+function toWorkspaceRelative(rawTarget, workspaceRoot) {
+  const target = String(rawTarget || "-").trim();
+  if (!workspaceRoot || !/^([a-zA-Z]:[\\/]|\/[^/\s]|file:\/\/)/i.test(target)) return target;
+  const normT = cleanPath(target);
+  const normR = cleanPath(workspaceRoot);
+  const lowT = normT.toLowerCase();
+  const lowR = normR.toLowerCase();
+  if (lowT === lowR) return ".";
+  return lowT.startsWith(lowR + "/") ? normT.slice(normR.length + 1) : normT;
+}
+
+function formatMmSs(remMs) {
+  if (remMs <= 0) return "00:00";
+  const sec = Math.ceil(remMs / 1000);
+  return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+}
+
+function zoneStyle(zone) {
+  if (zone === "EVICTION_RISK") return { cls: "b-danger", color: "var(--ci-danger)", label: "EVICTION ≥300K" };
+  if (zone === "LONG_CONTEXT") return { cls: "b-high", color: "var(--ci-high)", label: "LONG-CTX ≥200K" };
+  if (zone === "APROXIMANDO_200K") return { cls: "b-warn", color: "var(--ci-warn)", label: "NEAR 200K" };
+  return { cls: "b-ok", color: "var(--ci-ok)", label: "HEALTHY" };
+}
+
+let activeTab = "live";
+let turnsMode = "last12";
+let pinnedId = "";
+let lastState = null;
+let ttlLoaded = false;
+let ttlLoading = false;
+let ttlData = null;
+let ttlError = "";
+
+function setTab(tab) {
+  activeTab = tab;
+  el("tabLive").classList.toggle("active", tab === "live");
+  el("tabTurns").classList.toggle("active", tab === "turns");
+  el("tabTtl").classList.toggle("active", tab === "ttl");
+  render();
+  if (tab === "ttl" && !ttlLoaded && !ttlLoading) fetchTtlCurve(false);
+}
+
+el("tabLive").addEventListener("click", () => setTab("live"));
+el("tabTurns").addEventListener("click", () => setTab("turns"));
+el("tabTtl").addEventListener("click", () => setTab("ttl"));
+el("btnTurnsLast12").addEventListener("click", () => {
+  turnsMode = "last12";
+  render();
+});
+el("btnTurnsEvents").addEventListener("click", () => {
+  turnsMode = "events";
+  render();
+});
+el("sessionSelect").addEventListener("change", (e) => {
+  pinnedId = e.target.value;
+  pollState();
+});
+el("ttlModelFilter").addEventListener("change", () => fetchTtlCurve(false));
+el("ttlWsFilter").addEventListener("change", () => fetchTtlCurve(false));
+el("ttlRefreshBtn").addEventListener("click", () => fetchTtlCurve(true));
+
+el("activeBody").addEventListener("click", (e) => {
+  const row = e.target instanceof Element ? e.target.closest("tr[data-id]") : null;
+  if (!row) return;
+  pinnedId = row.getAttribute("data-id") || "";
+  el("sessionSelect").value = pinnedId;
+  pollState();
+});
+
+async function detectActiveConversationId() {
+  const params = new URLSearchParams(window.location.search);
+  const fromUrl = params.get("conversationId") || params.get("conversation_id") || params.get("cascadeId");
+  if (fromUrl) return fromUrl;
+  const sc = window.sidecar;
+  if (!sc) return undefined;
+  for (const fn of ["getConversationId", "getActiveConversationId", "getCurrentConversationId"]) {
+    if (typeof sc[fn] === "function") {
+      try {
+        const v = await sc[fn]();
+        if (typeof v === "string" && v.trim()) return v.trim();
+      } catch {}
+    }
+  }
+  for (const key of ["conversationId", "activeConversationId", "cascadeId"]) {
+    if (typeof sc[key] === "string" && sc[key].trim()) return sc[key].trim();
+  }
+  if (sc.agent && typeof sc.agent.conversationId === "string" && sc.agent.conversationId.trim()) {
+    return sc.agent.conversationId.trim();
+  }
+  return undefined;
+}
+
+function updateTtlClock() {
+  if (!lastState) return;
+  const elapsed = Date.now() - lastState.updatedAtMs;
+  if (lastState.session) {
+    const rem = Math.max(0, lastState.ttlRemainingMs - elapsed);
+    const sec = Math.ceil(rem / 1000);
+    el("ttlClock").textContent = formatMmSs(rem);
+    const badge = el("ttlBadge");
+    if (rem <= 0) {
+      badge.className = "badge b-danger";
+      badge.textContent = "EXPIRED";
+      el("ttlSub").textContent = "Next turn rehydrates prompt cache (Fresh Input)";
+    } else if (sec <= 60) {
+      badge.className = "badge b-warn";
+      badge.textContent = "< 1 MIN";
+      el("ttlSub").textContent = "Warning: prompt cache window about to expire";
+    } else {
+      badge.className = "badge b-ok";
+      badge.textContent = "WARM";
+      el("ttlSub").textContent = "Cache warm (5 min timer resets on every turn)";
+    }
+  }
+  for (const cell of el("activeBody").querySelectorAll("td[data-ttl]")) {
+    const base = Number(cell.getAttribute("data-ttl") || 0);
+    const rem = Math.max(0, base - elapsed);
+    cell.textContent = rem <= 0 ? "EXP" : formatMmSs(rem);
+    cell.style.color = rem <= 0 ? "var(--ci-danger)" : rem <= 60_000 ? "var(--ci-warn)" : "var(--ci-fg)";
+  }
+}
+
+function syncSelector(recent, activeSession) {
+  const sel = el("sessionSelect");
+  const current = pinnedId || sel.value;
+  const currentLabel =
+    activeSession && !pinnedId
+      ? `Current Conversation — ${activeSession.conversationId.slice(0, 8)} (${activeSession.title})`
+      : "Current Conversation";
+  sel.innerHTML = "";
+  const first = document.createElement("option");
+  first.value = "";
+  first.textContent = currentLabel;
+  sel.appendChild(first);
+  let hasCurrent = !current;
+  for (const item of recent || []) {
+    const opt = document.createElement("option");
+    opt.value = item.conversationId;
+    opt.textContent = `${item.conversationId.slice(0, 8)} — ${item.title}`;
+    if (item.conversationId === current) hasCurrent = true;
+    sel.appendChild(opt);
+  }
+  if (current && !hasCurrent) {
+    const extra = document.createElement("option");
+    extra.value = current;
+    extra.textContent = `${current.slice(0, 8)} — ${activeSession?.title || "Pinned"}`;
+    sel.appendChild(extra);
+  }
+  sel.value = current;
+}
+
+function renderActiveSessions(activeSessions, selectedId) {
+  const list = activeSessions || [];
+  el("activeCount").textContent = String(list.length);
+  el("activeTable").classList.toggle("hidden", list.length === 0);
+  el("activeEmpty").classList.toggle("hidden", list.length > 0);
+  el("activeBody").innerHTML = list
+    .map((a) => {
+      const z = zoneStyle(a.zone);
+      const sel = selectedId && a.conversationId === selectedId ? " selected" : "";
+      const tip = `${a.title} | Model: ${a.modelLabel} | Turns: ${a.turnCount} | Zone: ${z.label} | Cache Global: ${fmtPct(a.cacheHitRatio)} / Last: ${fmtPct(a.lastTurnCacheRatio)}`;
+      return `<tr class="active-row${sel}" data-id="${esc(a.conversationId)}" title="${esc(tip)}">
+        <td>${esc(a.title || a.conversationId.slice(0, 8))}</td>
+        <td class="r" style="color:${z.color};">${fmtK(a.currentContextTokens)}</td>
+        <td class="r" data-ttl="${a.ttlRemainingMs}">${a.ttlRemainingMs <= 0 ? "EXP" : formatMmSs(a.ttlRemainingMs)}</td>
+        <td class="r">${Math.round((a.cacheHitRatio || 0) * 100)}%</td>
+      </tr>`;
+    })
+    .join("");
+}
+
+function renderStratumRows(stratum) {
+  if (!stratum || !stratum.buckets) return '<tr><td colspan="4" class="muted">No data</td></tr>';
+  return stratum.buckets
+    .map((b) => {
+      const tag = b.lowSample
+        ? `<span class="low-tag${b.transitions === 0 ? " zero" : ""}">[low sample]</span>`
+        : "";
+      const hit = b.transitions > 0 ? fmtPct(b.hitRate) : "-";
+      const med = b.transitions > 0 ? fmtPct(b.medianRetention) : "-";
+      const tip = `Range: ${b.rangeLabel} | Sessions: ${b.uniqueSessions} | Hits: ${b.hits} | Partial: ${b.partials} | Miss: ${b.misses}`;
+      return `<tr title="${esc(tip)}">
+        <td>${esc(b.bucket)}</td>
+        <td>${fmt(b.transitions)}${tag}</td>
+        <td class="r">${hit}</td>
+        <td class="r">${med}</td>
+      </tr>`;
+    })
+    .join("");
+}
+
+function syncFilterOptions(selectEl, items, allLabel) {
+  const prev = selectEl.value || "ALL";
+  selectEl.innerHTML = "";
+  const allOpt = document.createElement("option");
+  allOpt.value = "ALL";
+  allOpt.textContent = allLabel;
+  selectEl.appendChild(allOpt);
+  for (const item of items || []) {
+    const opt = document.createElement("option");
+    opt.value = item;
+    opt.title = item;
+    const parts = item.split("/").filter(Boolean);
+    opt.textContent = item.includes("/") && parts.length > 2 ? `.../${parts.slice(-2).join("/")}` : item;
+    selectEl.appendChild(opt);
+  }
+  selectEl.value = Array.from(selectEl.options).some((o) => o.value === prev) ? prev : "ALL";
+}
+
+function renderTtlCurve() {
+  el("ttlRefreshBtn").disabled = ttlLoading;
+  if (ttlLoading) {
+    el("ttlSummary").textContent = "Scanning conversations via WAL snapshot...";
+    return;
+  }
+  if (ttlError) {
+    el("ttlSummary").textContent = `Error loading TTL curve: ${ttlError}`;
+    return;
+  }
+  if (!ttlData || !ttlData.report) return;
+  const r = ttlData.report;
+  const ex = r.excludedCounts;
+  const skippedText = ttlData.skippedErrors > 0 ? ` | Skipped: ${ttlData.skippedErrors}` : "";
+  el("ttlSummary").textContent = `Transitions: ${fmt(r.totalTransitions)} | Sessions: ${r.sessionsWithTransitions}/${r.scannedSessions}${skippedText} | ${new Date(ttlData.computedAtMs).toLocaleTimeString()}`;
+  el("ttlSummary").title = `Excluded — Switch: ${ex.modelSwitch}, Model filter: ${ex.modelFilterMismatch}, <10k prefix: ${ex.belowMinPrevTokens}, Compaction/trunc: ${ex.compactionOrTruncation}, Invalid gap: ${ex.invalidGap}`;
+  el("ttlUnderMeta").textContent = `${fmt(r.under200k.totalTransitions)} trans · ${r.under200k.uniqueSessions} sess`;
+  el("ttlOverMeta").textContent = `${fmt(r.atOrAbove200k.totalTransitions)} trans · ${r.atOrAbove200k.uniqueSessions} sess`;
+  el("ttlUnderBody").innerHTML = renderStratumRows(r.under200k);
+  el("ttlOverBody").innerHTML = renderStratumRows(r.atOrAbove200k);
+}
+
+async function fetchTtlCurve(forceRefresh) {
+  if (ttlLoading) return;
+  ttlLoading = true;
+  ttlError = "";
+  renderTtlCurve();
+  try {
+    const sc = window.sidecar;
+    const fetcher = sc && sc.fetch ? sc.fetch : window.fetch;
+    const modelFilter = el("ttlModelFilter").value;
+    const workspaceFilter = el("ttlWsFilter").value;
+    const res = await fetcher("/api/ttl-curve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        modelFilter: modelFilter && modelFilter !== "ALL" ? modelFilter : undefined,
+        workspaceFilter: workspaceFilter && workspaceFilter !== "ALL" ? workspaceFilter : undefined,
+        forceRefresh: Boolean(forceRefresh),
+      }),
+    });
+    ttlData = await res.json();
+    ttlLoaded = true;
+    syncFilterOptions(el("ttlModelFilter"), ttlData.models, "All Models");
+    syncFilterOptions(el("ttlWsFilter"), ttlData.workspaces, "All Workspaces");
+  } catch (err) {
+    ttlError = err && err.message ? err.message : "request failed";
+  } finally {
+    ttlLoading = false;
+    renderTtlCurve();
+  }
+}
+
+function render() {
+  const isTtl = activeTab === "ttl";
+  const s = lastState && lastState.session;
+  el("sessionRow").classList.toggle("hidden", isTtl);
+  const wsBar = el("workspaceBar");
+  if (!isTtl && lastState && lastState.workspaceRoot) {
+    wsBar.textContent = `Workspace: ${lastState.workspaceRoot}`;
+    wsBar.title = lastState.workspaceRoot;
+    wsBar.classList.remove("hidden");
+  } else {
+    wsBar.classList.add("hidden");
+  }
+  el("emptyBox").classList.toggle("hidden", isTtl || !!s);
+  el("viewLive").classList.toggle("hidden", isTtl || !s || activeTab !== "live");
+  el("viewTurns").classList.toggle("hidden", isTtl || !s || activeTab !== "turns");
+  el("viewTtl").classList.toggle("hidden", !isTtl);
+  if (isTtl) {
+    renderTtlCurve();
+    return;
+  }
+  if (!s) return;
+
+  const z = zoneStyle(lastState.zone);
+  const ratio = Math.min(1, lastState.currentContextTokens / (lastState.contextLimit || 512000));
+  const fullTitle = `${s.conversationId.slice(0, 8)} — ${s.title}`;
+  el("sessionTitle").textContent = fullTitle;
+  el("sessionTitle").title = fullTitle;
+  el("zoneBadge").className = `badge ${z.cls}`;
+  el("zoneBadge").textContent = z.label;
+  el("ctxBar").style.width = `${(ratio * 100).toFixed(1)}%`;
+  el("ctxBar").style.background = z.color;
+  el("ctxNumbers").textContent = `${fmt(lastState.currentContextTokens)} / ${fmt(lastState.contextLimit)}`;
+  el("ctxPct").textContent = fmtPct(ratio);
+
+  const lastTurn = s.turns[s.turns.length - 1];
+  const lastRatio =
+    lastTurn && lastTurn.totalInputTokens > 0 ? lastTurn.cacheReadTokens / lastTurn.totalInputTokens : 0;
+  const modelName = lastTurn ? lastTurn.modelLabel : "-";
+  el("kpiModel").textContent = modelName;
+  el("kpiModel").title = modelName;
+  el("kpiSwitches").textContent = `${s.modelSwitchCount} switches (${s.modelSwitchColdStarts} cold)`;
+  el("kpiCache").textContent = `${fmtPct(s.cacheHitRatio)} / ${fmtPct(lastRatio)}`;
+  el("kpiBusts").textContent = `${s.cacheBustCount} busts (${s.ttlCacheBustCount} TTL)`;
+  el("kpiTotalIn").textContent = fmtK(s.totalInput);
+  el("kpiFreshCache").textContent = `Fresh: ${fmtK(s.totalFreshInput)} | Cache: ${fmtK(s.totalCacheRead)}`;
+  el("kpiTurns").textContent = String(s.turnCount);
+  el("kpiOutput").textContent = `Output: ${fmtK(s.totalOutput)}`;
+  renderActiveSessions(lastState.activeSessions, s.conversationId);
+  updateTtlClock();
+
+  if (activeTab === "turns") {
+    const eventsOnly = turnsMode === "events";
+    el("btnTurnsLast12").classList.toggle("active", !eventsOnly);
+    el("btnTurnsEvents").classList.toggle("active", eventsOnly);
+    el("turnsTitle").textContent = eventsOnly ? "Event Turns" : "Last 12 Turns";
+    const visibleTurns = (eventsOnly ? s.turns.filter((t) => t.event !== "NORMAL") : s.turns.slice(-12))
+      .slice()
+      .reverse();
+    el("turnsBody").innerHTML =
+      visibleTurns
+        .map((t) => {
+          const sign = t.deltaInputTokens >= 0 ? "+" : "";
+          return `<tr><td>${t.genIdx}</td><td title="${esc(t.event)}">${esc(t.event)}</td><td class="r">${fmtK(t.freshInputTokens)}</td><td class="r">${fmtK(t.cacheReadTokens)}</td><td class="r">${sign}${fmtK(t.deltaInputTokens)}</td></tr>`;
+        })
+        .join("") ||
+      `<tr><td colspan="5" class="muted">${eventsOnly ? "No non-normal events in this session" : "No turns"}</td></tr>`;
+
+    el("paretoBody").innerHTML =
+      (s.toolPareto || [])
+        .slice(0, 10)
+        .map(
+          (p) =>
+            `<tr><td title="${esc(p.toolName)}">${esc(p.toolName)}</td><td class="r">${p.calls}</td><td class="r">+${fmtK(p.attributedDeltaTokens)}</td><td class="r">${fmtK(p.quadraticTokenCost)}</td></tr>`,
+        )
+        .join("") || '<tr><td colspan="4" class="muted">No data</td></tr>';
+
+    const injs = s.topInjections || s.injections || [];
+    el("injBody").innerHTML =
+      injs
+        .slice(0, 10)
+        .map((j) => {
+          const rawT = String(j.target || j.toolName || "-");
+          const deltaVal = j.attributedDeltaTokens ?? j.deltaTokens ?? j.deltaInputTokens ?? 0;
+          return `<tr><td>${j.turnIdx ?? j.genIdx ?? "-"}</td><td title="${esc(rawT)}">${esc(toWorkspaceRelative(rawT, lastState.workspaceRoot))}</td><td class="r">+${fmtK(deltaVal)}</td><td class="r">${fmtK(j.quadraticTokenCost)}</td></tr>`;
+        })
+        .join("") || '<tr><td colspan="4" class="muted">No injections</td></tr>';
+  }
+}
+
+async function pollState() {
+  try {
+    let workspaceUris = [];
+    if (window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
+      workspaceUris = (await window.sidecar.getWorkspaceUris()) || [];
+    }
+    const activeConversationId = await detectActiveConversationId();
+    const sc = window.sidecar;
+    const preloadProbe = !activeConversationId
+      ? {
+          href: window.location.href,
+          sidecarKeys: sc ? Object.keys(sc) : [],
+          agentKeys: sc && sc.agent ? Object.keys(sc.agent) : [],
+        }
+      : undefined;
+    const fetcher = sc && sc.fetch ? sc.fetch : window.fetch;
+    const res = await fetcher("/api/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversationId: pinnedId || undefined,
+        activeConversationId,
+        workspaceUris,
+        preloadProbe,
+      }),
+    });
+    lastState = await res.json();
+    syncSelector(lastState.recentSessions, lastState.session);
+    el("statusDot").textContent = new Date().toLocaleTimeString();
+    render();
+  } catch {
+    el("statusDot").textContent = "error";
+  }
+}
+
+pollState();
+setInterval(pollState, 5000);
+setInterval(updateTtlClock, 1000);

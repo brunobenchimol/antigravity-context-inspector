@@ -2,13 +2,17 @@ import { describe, expect, test } from "bun:test";
 import {
   CACHE_TTL_MS,
   classifyContextZone,
+  collectTtlCurveFilterOptions,
   computeTtlRemainingMs,
+  filterTtlCurveSessions,
   normalizePathLike,
   resolveWorkspaceRoot,
   selectTargetSession,
   toWorkspaceRelative,
   type SessionCandidate,
+  type TtlCurveSessionInput,
 } from "../src/sidecar/state.ts";
+import { analyzeSession } from "../src/core/analyzer.ts";
 
 describe("sidecar state helpers", () => {
   test("normaliza URIs file://, barras Windows e caixa", () => {
@@ -87,5 +91,55 @@ describe("sidecar state helpers", () => {
       toWorkspaceRelative("c:/Users/dev/Workspaces/MyApp/cases/sample/state.json", root),
     ).toBe("cases/sample/state.json");
     expect(toWorkspaceRelative("Get-ChildItem -File", root)).toBe("Get-ChildItem -File");
+  });
+
+  test("coleta filtros de modelos/workspaces e filtra sessões para TTL Curve", () => {
+    const makeAnalysis = (id: string, modelLabel: string) =>
+      analyzeSession(
+        { conversationId: id, title: id, lastModifiedTime: "" },
+        [
+          {
+            genIdx: 0,
+            stepIndices: [],
+            modelId: modelLabel,
+            modelLabel,
+            freshInputTokens: 1000,
+            cacheReadTokens: 0,
+            totalInputTokens: 1000,
+            totalOutputTokens: 100,
+            thinkingTokens: 0,
+            replyTokens: 100,
+            estimatedContextTokens: 1000,
+            contextLimitTokens: 512_000,
+            latencyMs: 100,
+            ttftMs: 50,
+          },
+        ],
+        [],
+      );
+
+    const entries: TtlCurveSessionInput[] = [
+      {
+        analysis: makeAnalysis("s1", "Gemini 4 Hydrogen"),
+        workspaceRoot: "C:\\repo\\alpha",
+        hintWorkspaces: [],
+      },
+      {
+        analysis: makeAnalysis("s2", "Gemini 3.8 Neon"),
+        workspaceRoot: "/repo/beta",
+        hintWorkspaces: ["file:///repo/beta"],
+      },
+    ];
+
+    const opts = collectTtlCurveFilterOptions(entries);
+    expect(opts.models).toEqual(["Gemini 3.8 Neon", "Gemini 4 Hydrogen"]);
+    expect(opts.workspaces).toEqual(["/repo/beta", "C:/repo/alpha"]);
+
+    const all = filterTtlCurveSessions(entries, "ALL");
+    expect(all.workspaceLabel).toBe("ALL");
+    expect(all.analyses.length).toBe(2);
+
+    const alpha = filterTtlCurveSessions(entries, "c:/repo/alpha");
+    expect(alpha.analyses.map((a) => a.conversationId)).toEqual(["s1"]);
   });
 });

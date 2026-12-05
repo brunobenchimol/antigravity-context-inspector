@@ -1,4 +1,5 @@
 import type { SessionAnalysis } from "../core/analyzer.ts";
+import type { TtlCurveReport } from "../core/ttl-curve.ts";
 import {
   CACHE_TTL_MS,
   DEFAULT_CONTEXT_LIMIT,
@@ -29,11 +30,29 @@ export {
   type LiveSessionMetrics,
 };
 
+export const ACTIVE_SESSION_WINDOW_MS = 60 * 60_000;
+export const MAX_ACTIVE_SESSIONS = 5;
+
 export interface SessionCandidate {
   conversationId: string;
   title: string;
   mtimeMs: number;
   workspaces: string[];
+}
+
+export interface ActiveSessionSummary {
+  conversationId: string;
+  title: string;
+  modelLabel: string;
+  currentContextTokens: number;
+  contextLimit: number;
+  zone: ContextZone;
+  lastActivityMs: number;
+  ttlRemainingMs: number;
+  idleMs: number;
+  cacheHitRatio: number;
+  lastTurnCacheRatio: number;
+  turnCount: number;
 }
 
 export interface SidecarStateResponse {
@@ -50,7 +69,22 @@ export interface SidecarStateResponse {
     title: string;
     mtimeMs: number;
   }>;
+  activeSessions: ActiveSessionSummary[];
   updatedAtMs: number;
+}
+
+export interface TtlCurveRequest {
+  modelFilter?: string;
+  workspaceFilter?: string;
+  forceRefresh?: boolean;
+}
+
+export interface SidecarTtlCurveResponse {
+  report: TtlCurveReport;
+  models: string[];
+  workspaces: string[];
+  skippedErrors: number;
+  computedAtMs: number;
 }
 
 const NOISE_SEGMENTS = ["/.gemini/", "/appdata/", "/.cache/", "/.config/", "/tmp/", "/temp/"];
@@ -213,4 +247,61 @@ export function selectTargetSession(
   }
 
   return { chosen: candidates[0] ?? null, workspaceMatched: false };
+}
+
+export interface TtlCurveSessionInput {
+  analysis: SessionAnalysis;
+  workspaceRoot: string | null;
+  hintWorkspaces: string[];
+}
+
+/** Collects sorted unique model labels and workspace roots across analyzed sessions. */
+export function collectTtlCurveFilterOptions(entries: TtlCurveSessionInput[]): {
+  models: string[];
+  workspaces: string[];
+} {
+  const modelSet = new Set<string>();
+  const workspaceSet = new Set<string>();
+  for (const item of entries) {
+    for (const turn of item.analysis.turns) {
+      if (turn.modelLabel && turn.modelLabel !== "unknown") {
+        modelSet.add(turn.modelLabel);
+      }
+    }
+    if (item.workspaceRoot) {
+      workspaceSet.add(cleanDisplayPath(item.workspaceRoot));
+    }
+  }
+  return {
+    models: Array.from(modelSet).sort((a, b) => a.localeCompare(b)),
+    workspaces: Array.from(workspaceSet).sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+/** Filters analyzed sessions by workspace root or summary workspace hints. */
+export function filterTtlCurveSessions(
+  entries: TtlCurveSessionInput[],
+  workspaceFilter?: string,
+): { workspaceLabel: string; analyses: SessionAnalysis[] } {
+  const rawWs = workspaceFilter?.trim() ?? "";
+  const active = rawWs.length > 0 && rawWs.toLowerCase() !== "all";
+  if (!active) {
+    return { workspaceLabel: "ALL", analyses: entries.map((e) => e.analysis) };
+  }
+
+  const needle = normalizePathLike(rawWs);
+  const analyses = entries
+    .filter((item) => {
+      if (item.workspaceRoot) {
+        const normRoot = normalizePathLike(item.workspaceRoot);
+        if (normRoot === needle || normRoot.includes(needle)) return true;
+      }
+      return item.hintWorkspaces.some((w) => {
+        const nw = normalizePathLike(w);
+        return nw === needle || nw.includes(needle);
+      });
+    })
+    .map((item) => item.analysis);
+
+  return { workspaceLabel: rawWs, analyses };
 }

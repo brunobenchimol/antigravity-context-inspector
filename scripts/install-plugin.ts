@@ -204,6 +204,10 @@ async function run(): Promise<void> {
     join(distSidecarDir, "index.html"),
   );
   copyFileSync(
+    join(process.cwd(), "src", "sidecar", "client.js"),
+    join(distSidecarDir, "client.js"),
+  );
+  copyFileSync(
     join(process.cwd(), "src", "sidecar", "logo.svg"),
     join(distAssetsDir, "logo.svg"),
   );
@@ -275,6 +279,7 @@ async function run(): Promise<void> {
     copyFileSync(join(distSidecarDir, "sidecar.json"), join(targetSidecarDir, "sidecar.json"));
     copyFileSync(join(distSidecarDir, "main.mjs"), join(targetSidecarDir, "main.mjs"));
     copyFileSync(join(distSidecarDir, "index.html"), join(targetSidecarDir, "index.html"));
+    copyFileSync(join(distSidecarDir, "client.js"), join(targetSidecarDir, "client.js"));
     copyFileSync(join(distAssetsDir, "logo.svg"), join(targetAssetsDir, "logo.svg"));
 
     console.log(`\nPlugin v${version} instalado em [${target.source}]: ${targetPluginDir}`);

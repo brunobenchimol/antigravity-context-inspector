@@ -100,7 +100,7 @@ bun run dev watch --sessions <id1,id2> --once
 
 ## Dicionário de Métricas (Interface do Monitor)
 
-A interface do Sidecar é padronizada em inglês para alinhar com os termos técnicos de LLMs e do Antigravity. Abaixo está a referência de cada indicador exibido nas abas **Live** e **Turns & AUC**:
+A interface do Sidecar é padronizada em inglês para alinhar com os termos técnicos de LLMs e do Antigravity (polling leve a cada `5s` com cache em memória por assinatura `.db`/`-wal` e relógio local de TTL em `1s`). Abaixo está a referência de cada indicador exibido nas abas **Live**, **Turns & AUC** e **TTL Curve**:
 
 ### Aba `Live`
 
@@ -114,18 +114,28 @@ A interface do Sidecar é padronizada em inglês para alinhar com os termos téc
 | **Busts (`X TTL`)** | Eventos de **Cache Bust** (perda abrupta de cache exigindo reprocessamento completo). **`TTL`** indica quantos ocorreram por pausa superior a 5 minutos; os demais ocorrem por troca de modelo, mutação no prefixo ou *eviction* sob contexto alto. |
 | **Total Input (`Fresh` \| `Cache`)** | Soma acumulada de tokens enviados ao modelo ao longo de todos os turnos da sessão, quebrada entre tokens cobrados integralmente (`Fresh`) e tokens lidos em cache (`Cache`). |
 | **Turns / Output** | Total de turnos de geração (`gen_metadata`) e tokens de saída gerados pelo modelo. |
+| **Active Sessions (≤60m)** | Radar clicável exibindo até 5 sessões ativas na última hora (`Session`, `Context`, `TTL`, `Cache`). Clicar em uma linha fixa imediatamente aquela conversa no monitor superior (sincronizado com o seletor). |
 
 ### Aba `Turns & AUC`
 
 | Termo na UI | Significado |
 | :--- | :--- |
+| **`Last 12` \| `Events Only`** | Alterna a tabela de turnos entre os últimos 12 turnos em ordem reversa (`Last 12`) ou apenas turnos com eventos relevantes (`t.event !== "NORMAL"`, como `CACHE_BUST`, `CACHE_BUST_TTL`, `MODEL_SWITCH` e `COMPACTION`). |
 | **T#** | Índice sequencial do turno na sessão. |
 | **Event** | Classificação do turno (`NORMAL`, `CACHE_BUST`, `MODEL_SWITCH`, `COMPACTION`, etc.). |
 | **Fresh / Cache** | Tokens de entrada não cacheados (`Fresh`) e servidos do cache (`Cache`) naquele turno específico. |
 | **Δ / Δ In** | Crescimento líquido da janela de contexto (em tokens) atribuído àquele turno ou ferramenta. |
 | **AUC** | **Area Under the Curve (Custo Quadrático):** `tokens injetados × turnos restantes na sessão`. Como o histórico inteiro é reenviado a cada novo turno, ler um arquivo grande no turno 2 custa ordens de grandeza a mais do que lê-lo perto do fim da sessão. |
-| **Top Tools (AUC)** | Ranking das ferramentas (`read_file`, `run_command`, `edit_file`, etc.) que mais geraram tráfego acumulado na sessão. |
-| **Top 5 Injections** | Os 5 eventos individuais (arquivo ou comando) com maior custo quadrático (`AUC`) na sessão atual. |
+| **Top 10 Tools (AUC)** | Ranking das ferramentas (`read_file`, `run_command`, `edit_file`, etc.) que mais geraram tráfego acumulado na sessão. |
+| **Top 10 Injections** | Os 10 eventos individuais (arquivo ou comando) com maior custo quadrático (`AUC`) na sessão atual. |
+
+### Aba `TTL Curve` (Sob Demanda)
+
+| Termo na UI | Significado |
+| :--- | :--- |
+| **Carregamento sob demanda** | Nunca executa varredura global no startup nem no polling de 5s; dispara `POST /api/ttl-curve` apenas ao abrir a aba pela primeira vez, alterar filtros ou clicar em **`Refresh`** (`forceRefresh`), reutilizando o cache WAL por assinatura. |
+| **Filtros (`Model` / `Workspace` / `Refresh`)** | Filtra as transições limpas por modelo e/ou workspace detectado nas sessões locais; `Refresh` força a re-leitura dos bancos via snapshot WAL. |
+| **`Context < 200k` / `Context >= 200k`** | Tabelas estratificadas nos 7 intervalos de pausa (`0-2m` até `>60m`) com contagem de amostras (`N`), **`Hit Rate`** (retenção `≥ 70%`), **`Median`** (retenção mediana) e destaque discreto **`[low sample]`** quando `N < 15`. |
 
 ---
 
