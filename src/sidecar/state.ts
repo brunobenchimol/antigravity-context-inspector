@@ -261,7 +261,7 @@ export function collectTtlCurveFilterOptions(entries: TtlCurveSessionInput[]): {
   workspaces: string[];
 } {
   const modelSet = new Set<string>();
-  const workspaceSet = new Set<string>();
+  const workspaceMap = new Map<string, string>();
   for (const item of entries) {
     for (const turn of item.analysis.turns) {
       if (turn.modelLabel && turn.modelLabel !== "unknown") {
@@ -269,12 +269,16 @@ export function collectTtlCurveFilterOptions(entries: TtlCurveSessionInput[]): {
       }
     }
     if (item.workspaceRoot) {
-      workspaceSet.add(cleanDisplayPath(item.workspaceRoot));
+      const display = cleanDisplayPath(item.workspaceRoot);
+      const key = normalizePathLike(display);
+      if (key && !workspaceMap.has(key)) {
+        workspaceMap.set(key, display);
+      }
     }
   }
   return {
     models: Array.from(modelSet).sort((a, b) => a.localeCompare(b)),
-    workspaces: Array.from(workspaceSet).sort((a, b) => a.localeCompare(b)),
+    workspaces: Array.from(workspaceMap.values()).sort((a, b) => a.localeCompare(b)),
   };
 }
 

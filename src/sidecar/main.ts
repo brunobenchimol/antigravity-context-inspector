@@ -16,6 +16,28 @@ const conversationsDir = join(dataDir, "conversations");
 const summariesDbPath = join(dataDir, "conversation_summaries.db");
 const snapDir = resolveSidecarSnapDir();
 
+declare const __SIDECAR_VERSION__: string | undefined;
+
+function resolveSidecarVersion(): string {
+  if (typeof __SIDECAR_VERSION__ === "string" && __SIDECAR_VERSION__.trim()) {
+    return __SIDECAR_VERSION__.trim();
+  }
+  for (const rel of ["../../plugin.json", "../../package.json"]) {
+    try {
+      const raw = JSON.parse(readFileSync(new URL(rel, import.meta.url), "utf8")) as {
+        version?: unknown;
+      };
+      if (typeof raw.version === "string" && raw.version.trim()) {
+        return raw.version.trim();
+      }
+    } catch {
+      // Fallback to next candidate
+    }
+  }
+  return "";
+}
+
+const sidecarVersion = resolveSidecarVersion();
 const service = new SidecarService(conversationsDir, summariesDbPath, snapDir);
 let loggedPreloadProbe = false;
 
@@ -24,7 +46,10 @@ const app = new SidecarApp();
 app.page("/", () => {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("./client.js", import.meta.url), "utf8");
-  return html.replace('<script src="/client.js"></script>', () => `<script>\n${js}\n</script>`);
+  const versionLabel = sidecarVersion ? `v${sidecarVersion} ·` : "";
+  return html
+    .replace("<!--__APP_VERSION__-->", () => versionLabel)
+    .replace('<script src="/client.js"></script>', () => `<script>\n${js}\n</script>`);
 });
 
 app.page("/client.js", () => readFileSync(new URL("./client.js", import.meta.url), "utf8"));

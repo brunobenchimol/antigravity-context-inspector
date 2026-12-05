@@ -142,4 +142,64 @@ describe("sidecar state helpers", () => {
     const alpha = filterTtlCurveSessions(entries, "c:/repo/alpha");
     expect(alpha.analyses.map((a) => a.conversationId)).toEqual(["s1"]);
   });
+
+  test("deduplica workspaces ignorando caixa e filtra case-insensitively", () => {
+    const makeAnalysis = (id: string) =>
+      analyzeSession(
+        { conversationId: id, title: id, lastModifiedTime: "" },
+        [
+          {
+            genIdx: 0,
+            stepIndices: [],
+            modelId: "Gemini 4 Hydrogen",
+            modelLabel: "Gemini 4 Hydrogen",
+            freshInputTokens: 1000,
+            cacheReadTokens: 0,
+            totalInputTokens: 1000,
+            totalOutputTokens: 100,
+            thinkingTokens: 0,
+            replyTokens: 100,
+            estimatedContextTokens: 1000,
+            contextLimitTokens: 512_000,
+            latencyMs: 100,
+            ttftMs: 50,
+          },
+        ],
+        [],
+      );
+
+    const entries: TtlCurveSessionInput[] = [
+      {
+        analysis: makeAnalysis("win-lower"),
+        workspaceRoot: "c:/Users/Dev/MyApp/",
+        hintWorkspaces: [],
+      },
+      {
+        analysis: makeAnalysis("win-upper"),
+        workspaceRoot: "C:\\users\\dev\\MyApp",
+        hintWorkspaces: [],
+      },
+      {
+        analysis: makeAnalysis("win-uri"),
+        workspaceRoot: "file:///C%3A/Users/Dev/MyApp",
+        hintWorkspaces: ["c:/users/dev/myapp"],
+      },
+      {
+        analysis: makeAnalysis("other"),
+        workspaceRoot: "/home/dev/other-repo",
+        hintWorkspaces: [],
+      },
+    ];
+
+    const opts = collectTtlCurveFilterOptions(entries);
+    expect(opts.workspaces.length).toBe(2);
+    expect(opts.workspaces).toEqual(["/home/dev/other-repo", "c:/Users/Dev/MyApp"]);
+
+    const matched = filterTtlCurveSessions(entries, "C:\\USERS\\DEV\\myapp");
+    expect(matched.analyses.map((a) => a.conversationId)).toEqual([
+      "win-lower",
+      "win-upper",
+      "win-uri",
+    ]);
+  });
 });

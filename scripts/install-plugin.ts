@@ -191,6 +191,9 @@ async function run(): Promise<void> {
     format: "esm",
     external: ["sidecar_sdk", "node:sqlite"],
     minify: false,
+    define: {
+      __SIDECAR_VERSION__: JSON.stringify(version),
+    },
   });
 
   if (!buildResult.success) {

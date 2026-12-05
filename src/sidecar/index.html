@@ -68,7 +68,10 @@
       <button id="tabTurns" class="tab" type="button">Turns &amp; AUC</button>
       <button id="tabTtl" class="tab" type="button">TTL Curve</button>
     </div>
-    <span id="statusDot" class="muted mono" title="Last telemetry poll timestamp">...</span>
+    <div class="row muted mono" style="gap:4px;font-size:11px;flex-shrink:0;">
+      <span id="appVersion" title="Plugin version"><!--__APP_VERSION__--></span>
+      <span id="statusDot" title="Last telemetry poll timestamp">...</span>
+    </div>
   </div>
 
   <div id="sessionRow" class="row">
