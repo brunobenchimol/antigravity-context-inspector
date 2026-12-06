@@ -122,6 +122,11 @@ export interface LiveConversationRaw {
   stepRows: RawStepRow[];
   fileMtimeMs: number;
   signature: string;
+  lastGenBlob?: Uint8Array;
+}
+
+export interface LoadConversationLiveOptions {
+  includeLastGenBlob?: boolean;
 }
 
 /**
@@ -132,6 +137,7 @@ export function loadConversationLiveNode(
   conversationsDir: string,
   conversationId: string,
   snapDir = resolveSidecarSnapDir(),
+  options?: LoadConversationLiveOptions,
 ): LiveConversationRaw | null {
   const srcDb = join(conversationsDir, `${conversationId}.db`);
   const sig = statDbSignature(srcDb);
@@ -157,12 +163,61 @@ export function loadConversationLiveNode(
       FROM steps
       ORDER BY idx ASC
     `);
+    let lastGenBlob: Uint8Array | undefined;
+    if (options?.includeLastGenBlob) {
+      for (let i = genRows.length - 1; i >= 0; i--) {
+        const data = genRows[i]!.data;
+        if (data && data.length > 0) {
+          lastGenBlob = data;
+          break;
+        }
+      }
+    }
     return {
       genRows,
       stepRows,
       fileMtimeMs: Math.max(sig.fileMtimeMs, snapMtimeMs),
       signature: sig.signature,
+      ...(lastGenBlob !== undefined ? { lastGenBlob } : {}),
     };
+  } catch {
+    return null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close error on broken snapshot
+    }
+    if (sessionSnapDir) {
+      rmSync(sessionSnapDir, { recursive: true, force: true });
+    }
+  }
+}
+
+/**
+ * Loads only the newest non-empty `gen_metadata` blob via isolated read-only WAL snapshot.
+ */
+export function loadLastGenBlobNode(
+  conversationsDir: string,
+  conversationId: string,
+  snapDir = resolveSidecarSnapDir(),
+): Uint8Array | null {
+  const srcDb = join(conversationsDir, `${conversationId}.db`);
+  if (!statDbSignature(srcDb)) return null;
+
+  let sessionSnapDir: string | null = null;
+  let db: ReadOnlyDb | null = null;
+  try {
+    mkdirSync(snapDir, { recursive: true });
+    sessionSnapDir = mkdtempSync(join(snapDir, "snap-g-"));
+    const dstDb = join(sessionSnapDir, "snapshot.db");
+    copyWalSnapshot(srcDb, dstDb);
+    db = openNodeSqliteReadOnly(dstDb);
+
+    const row = db.get<{ data: Uint8Array }>(
+      "SELECT data FROM gen_metadata WHERE data IS NOT NULL AND LENGTH(data) > 0 ORDER BY idx DESC LIMIT 1",
+    );
+    return row?.data ?? null;
   } catch {
     return null;
   } finally {

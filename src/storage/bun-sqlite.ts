@@ -123,10 +123,20 @@ export function loadSessionSummaries(summariesDbPath: string): {
   }
 }
 
+export interface LoadConversationRawOptions {
+  includeLastGenBlob?: boolean;
+}
+
 export function loadConversationRaw(
   conversationsDir: string,
   conversationId: string,
-): { genRows: RawGenRow[]; stepRows: RawStepRow[]; fileMtimeMs: number } | null {
+  options?: LoadConversationRawOptions,
+): {
+  genRows: RawGenRow[];
+  stepRows: RawStepRow[];
+  fileMtimeMs: number;
+  lastGenBlob?: Uint8Array;
+} | null {
   const dbPath = join(conversationsDir, `${conversationId}.db`);
   const sig = statDbSignature(dbPath);
   if (!sig) return null;
@@ -143,7 +153,38 @@ export function loadConversationRaw(
       FROM steps
       ORDER BY idx ASC
     `);
-    return { genRows, stepRows, fileMtimeMs: sig.fileMtimeMs };
+    let lastGenBlob: Uint8Array | undefined;
+    if (options?.includeLastGenBlob) {
+      for (let i = genRows.length - 1; i >= 0; i--) {
+        const data = genRows[i]!.data;
+        if (data && data.length > 0) {
+          lastGenBlob = data;
+          break;
+        }
+      }
+    }
+    return {
+      genRows,
+      stepRows,
+      fileMtimeMs: sig.fileMtimeMs,
+      ...(lastGenBlob !== undefined ? { lastGenBlob } : {}),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/** Carrega apenas o blob do último `gen_metadata` não vazio via snapshot read-only. */
+export function loadLastGenBlob(conversationsDir: string, conversationId: string): Uint8Array | null {
+  const dbPath = join(conversationsDir, `${conversationId}.db`);
+  if (!statDbSignature(dbPath)) return null;
+
+  const db = openBunReadOnlyDb(dbPath);
+  try {
+    const row = db.get<{ data: Uint8Array }>(
+      "SELECT data FROM gen_metadata WHERE data IS NOT NULL AND LENGTH(data) > 0 ORDER BY idx DESC LIMIT 1",
+    );
+    return row?.data ?? null;
   } finally {
     db.close();
   }

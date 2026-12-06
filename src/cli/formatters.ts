@@ -1,4 +1,5 @@
 import type { AggregateReport, SessionAnalysis, RoutingBucketStats, RoutingComparisonReport } from "../core/analyzer.ts";
+import type { ContextBreakdown } from "../core/context-breakdown.ts";
 import type { TtlCurveReport, TtlCurveStratum } from "../core/ttl-curve.ts";
 
 const fmtNum = (n: number): string => n.toLocaleString("en-US");
@@ -32,7 +33,75 @@ export function formatWorkspacesTable(counts: Map<string, number>): string {
   return lines.join("\n");
 }
 
-export function formatSessionInspectMd(s: SessionAnalysis): string {
+export function formatContextBreakdownMd(
+  b: ContextBreakdown,
+  options?: { title?: string; headingLevel?: 1 | 2 },
+): string {
+  const level = options?.headingLevel ?? 1;
+  const h1 = level === 1 ? "#" : "##";
+  const h2 = level === 1 ? "##" : "###";
+  const titleSuffix = options?.title ? ` — ${options.title}` : "";
+  const usedRatio = b.headroom.contextLimit > 0 ? b.currentContextTokens / b.headroom.contextLimit : 0;
+  const headroom200k =
+    b.headroom.to200kTokens >= 0
+      ? `folga de **${fmtNum(b.headroom.to200kTokens)}** até 200k`
+      : `excedido em **+${fmtNum(Math.abs(b.headroom.to200kTokens))}** acima de 200k`;
+  const modeLabel =
+    b.source === "snapshot"
+      ? `\`snapshot\` (g${b.genIdx ?? "?"}, calibração ${b.calibrationRatio.toFixed(4)}x)`
+      : `\`steps-fallback\` (g${b.genIdx ?? "?"} podado — reconstruído via steps)`;
+
+  const lines: string[] = [
+    `${h1} Composição da Janela de Contexto — \`${shortId(b.conversationId)}\`${titleSuffix}`,
+    "",
+    `Modo: ${modeLabel} | Uso: **${fmtNum(b.currentContextTokens)} / ${fmtNum(b.headroom.contextLimit)}** (${fmtPct(usedRatio)}) | ${headroom200k} | Livre até limite: **${fmtNum(Math.max(0, b.headroom.toContextLimitTokens))}**`,
+    "",
+    `${h2} Fixed Overhead (${fmtNum(b.fixedOverheadTotal)} tokens — ${fmtPct(b.currentContextTokens > 0 ? b.fixedOverheadTotal / b.currentContextTokens : 0)})`,
+    "",
+    "| Categoria | Itens | Tokens | % Janela |",
+    "| :--- | ---: | ---: | ---: |",
+  ];
+
+  if (b.fixedOverhead.length === 0) {
+    lines.push("| *(não disponível no snapshot)* | 0 | 0 | 0.0% |");
+  } else {
+    for (const f of b.fixedOverhead) {
+      lines.push(`| ${f.name} | ${f.itemsCount} | ${fmtNum(f.tokens)} | ${fmtPct(f.shareOfContext)} |`);
+    }
+  }
+
+  lines.push(
+    "",
+    `${h2} Dynamic Window — Largest First (${fmtNum(b.dynamicTotal)} tokens — ${fmtPct(b.currentContextTokens > 0 ? b.dynamicTotal / b.currentContextTokens : 0)})`,
+    "",
+    "| Categoria | Blocos | Tokens | % Janela |",
+    "| :--- | ---: | ---: | ---: |",
+  );
+
+  for (const d of b.dynamicCategories) {
+    lines.push(`| ${d.category} | ${fmtNum(d.count)} | ${fmtNum(d.tokens)} | ${fmtPct(d.shareOfContext)} |`);
+  }
+
+  if (b.topDuplicateFiles.length > 0) {
+    lines.push(
+      "",
+      `${h2} Top Duplicate File Reads`,
+      "",
+      "| Arquivo | Leituras | Duplicadas | Tokens Duplicados |",
+      "| :--- | ---: | ---: | ---: |",
+    );
+    for (const dup of b.topDuplicateFiles) {
+      const safePath = dup.path.replace(/\|/g, "\\|");
+      lines.push(
+        `| \`${safePath}\` | ${dup.reads} | ${dup.duplicateReads} | ${fmtNum(dup.duplicateTokens)} |`,
+      );
+    }
+  }
+
+  return lines.join("\n");
+}
+
+export function formatSessionInspectMd(s: SessionAnalysis, breakdown?: ContextBreakdown): string {
   const lines: string[] = [
     `# Sessão \`${shortId(s.conversationId)}\` — ${s.title}`,
     "",
@@ -88,6 +157,10 @@ export function formatSessionInspectMd(s: SessionAnalysis): string {
     lines.push(
       `| ${t.genIdx} | ${t.event} | ${fmtNum(t.freshInputTokens)} | ${fmtNum(t.cacheReadTokens)} | ${fmtNum(t.totalInputTokens)} | ${t.deltaInputTokens >= 0 ? "+" : ""}${fmtNum(t.deltaInputTokens)} | ${gapStr} | ${t.modelLabel} |`,
     );
+  }
+
+  if (breakdown) {
+    lines.push("", formatContextBreakdownMd(breakdown, { headingLevel: 2 }));
   }
 
   return lines.join("\n");

@@ -78,8 +78,12 @@ bun run dev workspaces
 bun run dev report --limit 10
 bun run dev report --workspace <project>
 
-# Autópsia detalhada turno a turno de uma sessão específica
+# Autópsia detalhada turno a turno + composição da janela de contexto de uma sessão
 bun run dev inspect <conversation_id>
+
+# Composição detalhada da janela de contexto ativa (estilo /context; sem ID usa a sessão mais recente)
+bun run dev context [conversation_id]
+bun run dev context --workspace <project>
 
 # Comparativo Orchestrator (Multi-Modelo) vs. Modelo Fixo pareado por faixa (<200k vs. >=200k)
 bun run dev models

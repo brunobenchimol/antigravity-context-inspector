@@ -1,13 +1,20 @@
 #!/usr/bin/env bun
 import { aggregateSessions, analyzeSession, compareRoutingModes, type SessionAnalysis } from "../core/analyzer.ts";
+import {
+  analyzeContextBreakdown,
+  selectLatestSnapshotBlob,
+  type ContextBreakdown,
+  type ContextStepRef,
+} from "../core/context-breakdown.ts";
 import { parseGenMetadata } from "../core/gen-metadata.ts";
-import { parseToolStep } from "../core/steps.ts";
+import { parseToolStep, type ToolStepRecord } from "../core/steps.ts";
 import { analyzeTtlCurve } from "../core/ttl-curve.ts";
 import { loadConversationRaw, loadSessionSummaries } from "../storage/bun-sqlite.ts";
 import { discoverAntigravityPaths, probeAntigravityCandidates } from "../storage/discovery.ts";
 import type { SessionSummary } from "../storage/driver.ts";
 import {
   formatAggregateReportMd,
+  formatContextBreakdownMd,
   formatSessionInspectMd,
   formatWorkspacesTable,
   formatRoutingComparisonMd,
@@ -80,19 +87,21 @@ function filterSessions(sessions: SessionSummary[], flags: CliFlags): SessionSum
   });
 }
 
-function runSessionAnalysis(
-  conversationsDir: string,
+function buildSessionAnalysis(
   summary: SessionSummary,
-): SessionAnalysis | null {
-  const raw = loadConversationRaw(conversationsDir, summary.conversationId);
-  if (!raw || raw.genRows.length === 0) return null;
-
+  raw: NonNullable<ReturnType<typeof loadConversationRaw>>,
+): { analysis: SessionAnalysis; genTurns: ReturnType<typeof parseGenMetadata>[]; steps: ContextStepRef[] } {
   const genTurns = raw.genRows.map((r) => parseGenMetadata(r.idx, r.data));
-  const toolSteps = raw.stepRows
-    .map((r) => parseToolStep(r.idx, r.step_type, r.status, r.has_error === 1, r.step_payload))
-    .filter((x): x is NonNullable<typeof x> => x !== null);
+  const toolSteps: ToolStepRecord[] = [];
+  const steps: ContextStepRef[] = [];
 
-  return analyzeSession(
+  for (const r of raw.stepRows) {
+    const toolStep = parseToolStep(r.idx, r.step_type, r.status, r.has_error === 1, r.step_payload);
+    if (toolStep) toolSteps.push(toolStep);
+    steps.push({ stepIdx: r.idx, stepType: r.step_type, toolStep });
+  }
+
+  const analysis = analyzeSession(
     {
       conversationId: summary.conversationId,
       title: summary.title,
@@ -100,6 +109,50 @@ function runSessionAnalysis(
     },
     genTurns,
     toolSteps,
+  );
+  return { analysis, genTurns, steps };
+}
+
+function runSessionAnalysis(
+  conversationsDir: string,
+  summary: SessionSummary,
+): SessionAnalysis | null {
+  const raw = loadConversationRaw(conversationsDir, summary.conversationId);
+  if (!raw || raw.genRows.length === 0) return null;
+  return buildSessionAnalysis(summary, raw).analysis;
+}
+
+function runSessionAnalysisWithBreakdown(
+  conversationsDir: string,
+  summary: SessionSummary,
+): { analysis: SessionAnalysis; breakdown: ContextBreakdown } | null {
+  const raw = loadConversationRaw(conversationsDir, summary.conversationId, { includeLastGenBlob: true });
+  if (!raw || raw.genRows.length === 0) return null;
+
+  const { analysis, genTurns, steps } = buildSessionAnalysis(summary, raw);
+  const chosen = selectLatestSnapshotBlob(raw.genRows);
+  const chosenTurn = chosen ? genTurns.find((g) => g.genIdx === chosen.idx) : genTurns[genTurns.length - 1];
+  const breakdown = analyzeContextBreakdown({
+    analysis,
+    lastGenBlob: chosen?.data ?? raw.lastGenBlob,
+    steps,
+    genIdx: chosen?.idx ?? chosenTurn?.genIdx ?? null,
+    contextLimitTokens: chosenTurn?.contextLimitTokens,
+  });
+  return { analysis, breakdown };
+}
+
+function resolveTargetSummary(sessions: SessionSummary[], query: string): SessionSummary {
+  const target = sessions.find((s) => s.conversationId.startsWith(query));
+  return (
+    target ?? {
+      conversationId: query,
+      title: "(direto do .db)",
+      stepCount: 0,
+      lastModifiedTime: "",
+      workspaceUris: [],
+      parentConversationId: "",
+    }
   );
 }
 
@@ -166,7 +219,8 @@ async function main(): Promise<void> {
 Comandos:
   workspaces                                      Lista workspaces e quantidade de sessões
   sessions [--workspace <filtro>] [--last 10]     Lista sessões filtradas com resumo de tokens
-  inspect <conversation_id|prefixo>               Curva detalhada e Pareto de uma sessão
+  inspect <conversation_id|prefixo>               Curva detalhada, Pareto e composição da janela
+  context [conversation_id|prefixo]               Composição da janela de contexto ativa (/context)
   report [--workspace <filtro>] [--last 10]       Relatório consolidado de baseline
   models [--workspace <filtro>] [--min-turns 5]   Comparativo Orchestrator vs. Modelo Fixo
   ttl-curve [--model <texto>] [--workspace <filtro>] [--limit <n>]
@@ -226,28 +280,63 @@ Opções:
     return;
   }
 
+  if (cmd === "context") {
+    const query = positional[0];
+    let summary: SessionSummary | undefined;
+    let result: { analysis: SessionAnalysis; breakdown: ContextBreakdown } | null = null;
+
+    if (query) {
+      summary = resolveTargetSummary(sessions, query);
+      result = runSessionAnalysisWithBreakdown(paths.conversationsDir, summary);
+    } else {
+      const matched = filterSessions(sessions, flags);
+      for (const candidate of matched) {
+        try {
+          const candidateResult = runSessionAnalysisWithBreakdown(paths.conversationsDir, candidate);
+          if (candidateResult) {
+            summary = candidate;
+            result = candidateResult;
+            break;
+          }
+        } catch {
+          // Pula sessão transientemente ilegível ao buscar a mais recente
+        }
+      }
+    }
+
+    if (!result || !summary) {
+      console.error(
+        query
+          ? `Sessão não encontrada ou sem gen_metadata: ${query}`
+          : "Nenhuma sessão com gen_metadata encontrada para o filtro informado.",
+      );
+      process.exit(1);
+    }
+
+    console.log(
+      flags.format === "json"
+        ? JSON.stringify(result.breakdown, null, 2)
+        : formatContextBreakdownMd(result.breakdown, { title: summary.title }),
+    );
+    return;
+  }
+
   if (cmd === "inspect") {
     const query = positional[0];
     if (!query) {
       console.error("Informe o conversation_id (ou prefixo) para inspecionar.");
       process.exit(1);
     }
-    const target = sessions.find((s) => s.conversationId.startsWith(query));
-    const summary: SessionSummary = target ?? {
-      conversationId: query,
-      title: "(direto do .db)",
-      stepCount: 0,
-      lastModifiedTime: "",
-      workspaceUris: [],
-      parentConversationId: "",
-    };
-    const analysis = runSessionAnalysis(paths.conversationsDir, summary);
-    if (!analysis) {
+    const summary = resolveTargetSummary(sessions, query);
+    const result = runSessionAnalysisWithBreakdown(paths.conversationsDir, summary);
+    if (!result) {
       console.error(`Sessão não encontrada ou sem gen_metadata: ${query}`);
       process.exit(1);
     }
     console.log(
-      flags.format === "json" ? JSON.stringify(analysis, null, 2) : formatSessionInspectMd(analysis),
+      flags.format === "json"
+        ? JSON.stringify({ ...result.analysis, contextBreakdown: result.breakdown }, null, 2)
+        : formatSessionInspectMd(result.analysis, result.breakdown),
     );
     return;
   }
