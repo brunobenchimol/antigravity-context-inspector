@@ -1,12 +1,13 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, utimesSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeSession } from "../src/core/analyzer.ts";
 import type { GenTurnTelemetry } from "../src/core/gen-metadata.ts";
 import {
   CACHE_TTL_MS,
+  DEFAULT_CONTEXT_LIMIT,
   classifyContextZone,
   computeLiveSessionMetrics,
   formatContextZoneLabel,
@@ -77,6 +78,63 @@ function encodeGenMetadataBlob(opts: {
   return new Uint8Array(encodeFieldBytes(1, inner));
 }
 
+function seedWatchDb(opts: {
+  root: string;
+  sessionId: string;
+  title: string;
+  stepCount: number;
+  lastModifiedTime: string;
+  workspaceUri: string;
+  freshInputTokens: number;
+  totalOutputTokens: number;
+  modelLabel: string;
+  wal?: boolean;
+  keepOpen?: boolean;
+}): { convDir: string; summariesPath: string; convDbPath: string; convDb: Database } {
+  const convDir = join(opts.root, "conversations");
+  const summariesPath = join(opts.root, "conversation_summaries.db");
+  const convDbPath = join(convDir, `${opts.sessionId}.db`);
+  mkdirSync(convDir, { recursive: true });
+
+  const sumDb = new Database(summariesPath, { create: true });
+  if (opts.wal) sumDb.exec("PRAGMA journal_mode = WAL;");
+  sumDb.exec(`
+    CREATE TABLE conversation_summaries (
+      conversation_id TEXT PRIMARY KEY,
+      title TEXT,
+      step_count INTEGER,
+      last_modified_time TEXT,
+      workspace_uris TEXT,
+      parent_conversation_id TEXT
+    );
+  `);
+  sumDb
+    .query("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, '')")
+    .run(opts.sessionId, opts.title, opts.stepCount, opts.lastModifiedTime, JSON.stringify([opts.workspaceUri]));
+  sumDb.close();
+
+  const convDb = new Database(convDbPath, { create: true });
+  if (opts.wal) convDb.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+  convDb.exec(`
+    CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+    CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, error_details BLOB, step_payload BLOB);
+  `);
+  convDb
+    .query("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)")
+    .run(
+      0,
+      encodeGenMetadataBlob({
+        freshInputTokens: opts.freshInputTokens,
+        cacheReadTokens: 0,
+        totalOutputTokens: opts.totalOutputTokens,
+        contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
+        modelLabel: opts.modelLabel,
+      }),
+    );
+  if (!opts.keepOpen) convDb.close();
+  return { convDir, summariesPath, convDbPath, convDb };
+}
+
 function makeTurn(overrides: Partial<GenTurnTelemetry> & { genIdx: number }): GenTurnTelemetry {
   const fresh = overrides.freshInputTokens ?? 10_000;
   const cache = overrides.cacheReadTokens ?? 0;
@@ -91,7 +149,7 @@ function makeTurn(overrides: Partial<GenTurnTelemetry> & { genIdx: number }): Ge
     thinkingTokens: 100,
     replyTokens: 100,
     estimatedContextTokens: fresh + cache,
-    contextLimitTokens: 512_000,
+    contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
     latencyMs: 500,
     ttftMs: 120,
     ...overrides,
@@ -161,55 +219,20 @@ describe("watch CLI flags", () => {
 describe("watch WAL signature cache & live recalculation", () => {
   test("reaproveita cache quando .db e -wal não mudam e invalida ao alterar -wal ou summaries", () => {
     const root = makeTempDir();
-    const convDir = join(root, "conversations");
-    const summariesPath = join(root, "conversation_summaries.db");
     const sessionId = "aaaa1111-2222-3333-4444-555566667777";
-    const convDbPath = join(convDir, `${sessionId}.db`);
-
-    const sumDb = new Database(summariesPath, { create: true });
-    sumDb.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE conversation_summaries (
-        conversation_id TEXT PRIMARY KEY,
-        title TEXT,
-        step_count INTEGER,
-        last_modified_time TEXT,
-        workspace_uris TEXT,
-        parent_conversation_id TEXT
-      );
-      INSERT INTO conversation_summaries VALUES (
-        '${sessionId}',
-        'Initial Title',
-        2,
-        '2026-12-04T14:00:00.000Z',
-        '["file:///home/dev/project-alpha"]',
-        ''
-      );
-    `);
-    sumDb.close();
-
-    const { mkdirSync } = require("node:fs") as typeof import("node:fs");
-    mkdirSync(convDir, { recursive: true });
-
-    const convDb = new Database(convDbPath, { create: true });
-    convDb.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA wal_autocheckpoint = 0;
-      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
-      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, error_details BLOB, step_payload BLOB);
-    `);
-    convDb
-      .query("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)")
-      .run(
-        0,
-        encodeGenMetadataBlob({
-          freshInputTokens: 40_000,
-          cacheReadTokens: 0,
-          totalOutputTokens: 300,
-          contextLimitTokens: 512_000,
-          modelLabel: "Gemini 4 Hydrogen",
-        }),
-      );
+    const { convDir, summariesPath, convDbPath, convDb } = seedWatchDb({
+      root,
+      sessionId,
+      title: "Initial Title",
+      stepCount: 2,
+      lastModifiedTime: "2026-12-04T14:00:00.000Z",
+      workspaceUri: "file:///home/dev/project-alpha",
+      freshInputTokens: 40_000,
+      totalOutputTokens: 300,
+      modelLabel: "Gemini 4 Hydrogen",
+      wal: true,
+      keepOpen: true,
+    });
 
     let summaryCalls = 0;
     let convCalls = 0;
@@ -259,7 +282,7 @@ describe("watch WAL signature cache & live recalculation", () => {
           freshInputTokens: 10_000,
           cacheReadTokens: 40_000,
           totalOutputTokens: 200,
-          contextLimitTokens: 512_000,
+          contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
           modelLabel: "Gemini 4 Hydrogen",
         }),
       );
@@ -321,7 +344,6 @@ describe("watch formatting & zone alignment", () => {
       title: analysis.title,
       metrics: computeLiveSessionMetrics({
         analysis,
-        contextLimit: 512_000,
         lastActivityMs: nowMs - 45_000,
         nowMs,
       }),
@@ -340,7 +362,7 @@ describe("watch formatting & zone alignment", () => {
           [makeTurn({ genIdx: 0, freshInputTokens: 320_000, cacheReadTokens: 0 })],
           [],
         ),
-        contextLimit: 512_000,
+        contextLimit: DEFAULT_CONTEXT_LIMIT,
         lastActivityMs: nowMs - 400_000,
         nowMs,
       }),
@@ -348,7 +370,8 @@ describe("watch formatting & zone alignment", () => {
 
     const activeCells = formatWatchRowCells(rowActive);
     expect(activeCells[0]).toBe("12345678");
-    expect(activeCells[3]).toContain("43.0%");
+    expect(rowActive.metrics.contextLimit).toBe(1_000_000);
+    expect(activeCells[3]).toContain("22.0%");
     expect(activeCells[3]).toContain("LONG-CTX >=200k");
     expect(activeCells[4]).toBe("04:15");
     expect(activeCells[5]).toBe("62.5% / 90.9%");
@@ -398,52 +421,18 @@ describe("watch formatting & zone alignment", () => {
 
   test("oculta sessões acima de --max-idle e preserva quando --sessions é passado", () => {
     const root = makeTempDir();
-    const convDir = join(root, "conversations");
-    const summariesPath = join(root, "conversation_summaries.db");
-    const { mkdirSync } = require("node:fs") as typeof import("node:fs");
-    mkdirSync(convDir, { recursive: true });
-
     const sessionId = "bbbb1111-2222-3333-4444-555566667777";
-    const sumDb = new Database(summariesPath, { create: true });
-    sumDb.exec(`
-      CREATE TABLE conversation_summaries (
-        conversation_id TEXT PRIMARY KEY,
-        title TEXT,
-        step_count INTEGER,
-        last_modified_time TEXT,
-        workspace_uris TEXT,
-        parent_conversation_id TEXT
-      );
-      INSERT INTO conversation_summaries VALUES (
-        '${sessionId}',
-        'Stale Session',
-        1,
-        '2026-12-04T12:00:00.000Z',
-        '["file:///home/dev/demo"]',
-        ''
-      );
-    `);
-    sumDb.close();
-
-    const convDbPath = join(convDir, `${sessionId}.db`);
-    const convDb = new Database(convDbPath, { create: true });
-    convDb.exec(`
-      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
-      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, error_details BLOB, step_payload BLOB);
-    `);
-    convDb
-      .query("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)")
-      .run(
-        0,
-        encodeGenMetadataBlob({
-          freshInputTokens: 20_000,
-          cacheReadTokens: 0,
-          totalOutputTokens: 100,
-          contextLimitTokens: 512_000,
-          modelLabel: "Gemini 4 Hydrogen (Medium)",
-        }),
-      );
-    convDb.close();
+    const { convDir, summariesPath, convDbPath } = seedWatchDb({
+      root,
+      sessionId,
+      title: "Stale Session",
+      stepCount: 1,
+      lastModifiedTime: "2026-12-04T12:00:00.000Z",
+      workspaceUri: "file:///home/dev/demo",
+      freshInputTokens: 20_000,
+      totalOutputTokens: 100,
+      modelLabel: "Gemini 4 Hydrogen (Medium)",
+    });
 
     const staleTimeMs = 1_700_000_000_000;
     const staleSec = Math.floor(staleTimeMs / 1000);
@@ -476,52 +465,17 @@ describe("watch formatting & zone alignment", () => {
 
   test("executa CLI watch --once --data-dir com exit code 0 e sem limpar tela", () => {
     const root = makeTempDir();
-    const convDir = join(root, "conversations");
-    const summariesPath = join(root, "conversation_summaries.db");
-    const { mkdirSync } = require("node:fs") as typeof import("node:fs");
-    mkdirSync(convDir, { recursive: true });
-
-    const sumDb = new Database(summariesPath, { create: true });
-    sumDb.exec(`
-      CREATE TABLE conversation_summaries (
-        conversation_id TEXT PRIMARY KEY,
-        title TEXT,
-        step_count INTEGER,
-        last_modified_time TEXT,
-        workspace_uris TEXT,
-        parent_conversation_id TEXT
-      );
-      INSERT INTO conversation_summaries VALUES (
-        'cafebabe-1111-2222-3333-444455556666',
-        'CLI Once Smoke',
-        1,
-        '2026-12-04T14:00:00.000Z',
-        '["file:///home/dev/demo"]',
-        ''
-      );
-    `);
-    sumDb.close();
-
-    const convDb = new Database(join(convDir, "cafebabe-1111-2222-3333-444455556666.db"), {
-      create: true,
+    seedWatchDb({
+      root,
+      sessionId: "cafebabe-1111-2222-3333-444455556666",
+      title: "CLI Once Smoke",
+      stepCount: 1,
+      lastModifiedTime: "2026-12-04T14:00:00.000Z",
+      workspaceUri: "file:///home/dev/demo",
+      freshInputTokens: 25_000,
+      totalOutputTokens: 150,
+      modelLabel: "Gemini 4 Hydrogen",
     });
-    convDb.exec(`
-      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
-      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, error_details BLOB, step_payload BLOB);
-    `);
-    convDb
-      .query("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)")
-      .run(
-        0,
-        encodeGenMetadataBlob({
-          freshInputTokens: 25_000,
-          cacheReadTokens: 0,
-          totalOutputTokens: 150,
-          contextLimitTokens: 512_000,
-          modelLabel: "Gemini 4 Hydrogen",
-        }),
-      );
-    convDb.close();
 
     const proc = Bun.spawnSync(
       ["bun", "run", "src/cli/index.ts", "watch", "--once", "--data-dir", root],

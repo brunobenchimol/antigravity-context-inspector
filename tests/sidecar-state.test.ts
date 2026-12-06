@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   CACHE_TTL_MS,
+  DEFAULT_CONTEXT_LIMIT,
   classifyContextZone,
   collectTtlCurveFilterOptions,
   computeTtlRemainingMs,
@@ -110,7 +111,7 @@ describe("sidecar state helpers", () => {
             thinkingTokens: 0,
             replyTokens: 100,
             estimatedContextTokens: 1000,
-            contextLimitTokens: 512_000,
+            contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
             latencyMs: 100,
             ttftMs: 50,
           },
@@ -160,7 +161,7 @@ describe("sidecar state helpers", () => {
             thinkingTokens: 0,
             replyTokens: 100,
             estimatedContextTokens: 1000,
-            contextLimitTokens: 512_000,
+            contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
             latencyMs: 100,
             ttftMs: 50,
           },

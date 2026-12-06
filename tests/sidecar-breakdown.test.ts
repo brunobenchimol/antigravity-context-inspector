@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_CONTEXT_LIMIT } from "../src/core/live-metrics.ts";
 import { MAX_BREAKDOWN_CACHE_ENTRIES } from "../src/sidecar/breakdown.ts";
 import { SidecarService } from "../src/sidecar/cache.ts";
 import {
@@ -65,7 +66,7 @@ function encodeRichGenBlob(opts: {
   fresh: number;
   cache: number;
   model: string;
-  contextLimitTokens: number;
+  contextLimitTokens?: number;
   stepIndices: number[];
   withSnapshot?: boolean;
 }): Uint8Array {
@@ -78,7 +79,7 @@ function encodeRichGenBlob(opts: {
       ]
     : [];
   const ctxInner = [
-    ...encodeVar(4, opts.contextLimitTokens),
+    ...(opts.contextLimitTokens ? encodeVar(4, opts.contextLimitTokens) : []),
     ...(ctxCategories.length > 0 ? encodeBytes(3, ctxCategories) : []),
   ];
   const ctxOuter = encodeBytes(10, ctxInner);
@@ -167,7 +168,7 @@ function createSessionDb(
         fresh: t.fresh,
         cache: t.cache,
         model: "Gemini 4 Hydrogen",
-        contextLimitTokens: 512_000,
+        contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
         stepIndices: [stepIdx],
         withSnapshot: t.withSnapshot,
       }),
@@ -255,7 +256,7 @@ describe("SidecarService on-demand getContextBreakdown", () => {
           fresh: 6_000,
           cache: 35_000,
           model: "Gemini 4 Hydrogen",
-          contextLimitTokens: 512_000,
+          contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
           stepIndices: [3],
           withSnapshot: true,
         }),
@@ -295,10 +296,11 @@ describe("SidecarService on-demand getContextBreakdown", () => {
 
     const service = new SidecarService(convDir, summariesPath, snapDir);
 
-    // Populate 1..10
+    // Populate 1..10 (omitting contextLimitTokens exercises DEFAULT_CONTEXT_LIMIT = 1_000_000)
     for (let i = 1; i <= MAX_BREAKDOWN_CACHE_ENTRIES; i++) {
       const res = service.getContextBreakdown({ conversationId: `lru-${i}` }, nowMs);
       expect(res.breakdown?.source).toBe("steps-fallback");
+      expect(res.breakdown?.headroom.contextLimit).toBe(1_000_000);
       expect(res.cached).toBe(false);
     }
     // Touch lru-1 to make it MRU; lru-2 becomes LRU

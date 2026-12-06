@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_CONTEXT_LIMIT } from "../src/core/live-metrics.ts";
 import { SidecarService } from "../src/sidecar/cache.ts";
 import {
   listAllConversationsNode,
@@ -174,7 +175,7 @@ describe("SidecarService WAL cache, activeSessions & ttl-curve", () => {
       const ts = nowMs - i * 60_000;
       createSessionDb(
         join(convDir, `${id}.db`),
-        [{ fresh: 20_000 * i, cache: 80_000, model: "Gemini 4 Hydrogen", tsMs: ts, contextLimitTokens: 512_000 }],
+        [{ fresh: 20_000 * i, cache: 80_000, model: "Gemini 4 Hydrogen", tsMs: ts, contextLimitTokens: DEFAULT_CONTEXT_LIMIT }],
         { mtimeMs: ts },
       );
       summaryRows.push({ id, title: `Active ${i}`, workspace: "/repo/alpha" });
@@ -228,7 +229,7 @@ describe("SidecarService WAL cache, activeSessions & ttl-curve", () => {
     expect(top.title).toBe("Active 1");
     expect(top.modelLabel).toBe("Gemini 4 Hydrogen");
     expect(top.currentContextTokens).toBe(100_000);
-    expect(top.contextLimit).toBe(512_000);
+    expect(top.contextLimit).toBe(1_000_000);
     expect(top.zone).toBe("SAUDAVEL");
     expect(top.turnCount).toBe(1);
     expect(top.cacheHitRatio).toBeCloseTo(0.8, 5);

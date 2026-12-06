@@ -336,7 +336,8 @@ function render() {
   if (breakdownUi) breakdownUi.onSessionState(s, lastState.contextLimit);
 
   const z = zoneStyle(lastState.zone);
-  const ratio = Math.min(1, lastState.currentContextTokens / (lastState.contextLimit || 512000));
+  const defaultLimit = Number(window.__DEFAULT_CONTEXT_LIMIT__) || 1_000_000;
+  const ratio = Math.min(1, lastState.currentContextTokens / (lastState.contextLimit || defaultLimit));
   const fullTitle = `${s.conversationId.slice(0, 8)} — ${s.title}`;
   el("sessionTitle").textContent = fullTitle;
   el("sessionTitle").title = fullTitle;

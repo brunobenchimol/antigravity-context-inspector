@@ -51,7 +51,11 @@ app.page("/", () => {
   const versionLabel = sidecarVersion ? `v${sidecarVersion} ·` : "";
   return html
     .replace("<!--__APP_VERSION__-->", () => versionLabel)
-    .replace('<script src="/breakdown-ui.js"></script>', () => `<script>\n${breakdownJs}\n</script>`)
+    .replace("<!--__DEFAULT_CONTEXT_LIMIT__-->", () => DEFAULT_CONTEXT_LIMIT.toLocaleString("en-US"))
+    .replace(
+      '<script src="/breakdown-ui.js"></script>',
+      () => `<script>\nwindow.__DEFAULT_CONTEXT_LIMIT__ = ${DEFAULT_CONTEXT_LIMIT};\n${breakdownJs}\n</script>`,
+    )
     .replace('<script src="/client.js"></script>', () => `<script>\n${clientJs}\n</script>`);
 });
 

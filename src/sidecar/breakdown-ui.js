@@ -10,22 +10,22 @@
     "Residual / Unattributed": "var(--ci-cat-proto)",
   };
 
-  const FIXED_SHORT_LABELS = {
-    "system prompt": "System",
-    "mcp tools": "MCP",
-    "tools": "Tools",
-    "rules": "Rules",
-    "skills": "Skills",
-    "subagents": "Subagents",
-    "plugins": "Plugins",
-    "turn 0 fresh input baseline": "T0 Baseline",
-    "post-compaction baseline": "Compaction Baseline",
+  const FIXED_COLORS = {
+    "tools": "var(--ci-fix-tools)",
+    "system prompt": "var(--ci-fix-system)",
+    "skills": "var(--ci-fix-skills)",
+    "rules": "var(--ci-fix-rules)",
+    "subagents": "var(--ci-fix-subagents)",
+    "plugins": "var(--ci-fix-plugins)",
+    "mcp tools": "var(--ci-fix-mcp)",
   };
+
+  const DEFAULT_CONTEXT_LIMIT = Number(window.__DEFAULT_CONTEXT_LIMIT__) || 1_000_000;
 
   let ctx = null;
   let activeSessionId = "";
   let activeSessionTurnCount = 0;
-  let activeContextLimit = 512000;
+  let activeContextLimit = DEFAULT_CONTEXT_LIMIT;
   let loadedConversationId = "";
   let loadedTurnCount = 0;
   let loadedData = null;
@@ -36,9 +36,9 @@
 
   const byId = (id) => document.getElementById(id);
 
-  function shortFixedName(name) {
+  function fixedCategoryColor(name) {
     const key = String(name || "").trim().toLowerCase();
-    return FIXED_SHORT_LABELS[key] || name;
+    return FIXED_COLORS[key] || "var(--ci-fix-default)";
   }
 
   function compactPath(rawPath) {
@@ -50,6 +50,14 @@
 
   function categoryColor(name) {
     return CATEGORY_COLORS[name] || "var(--ci-cat-proto)";
+  }
+
+  function renderBreakdownRow(opts) {
+    const cls = opts.rowClass ? ` ${opts.rowClass}` : "";
+    return `<div class="bd-row${cls}" title="${ctx.esc(opts.tip)}">
+      <span class="bd-cat title-trunc"><span class="bd-dot" style="background:${opts.color};"></span><span class="title-trunc">${ctx.esc(opts.label)}</span></span>
+      <span class="mono" style="flex-shrink:0;">${ctx.fmtK(opts.tokens)} (${ctx.fmtPct(opts.share)})</span>
+    </div>`;
   }
 
   function syncNotice() {
@@ -81,18 +89,27 @@
 
   function renderFixedSection(b) {
     const fixedShare = b.currentContextTokens > 0 ? b.fixedOverheadTotal / b.currentContextTokens : 0;
-    const items = b.fixedOverhead || [];
-    const subParts = items.map((f) => {
-      const label = shortFixedName(f.name);
-      return `<span title="${ctx.esc(`${f.name}: ${ctx.fmt(f.tokens)} tokens (${f.itemsCount} items)`)}">${ctx.esc(label)} ${ctx.fmtK(f.tokens)}</span>`;
+    const rows = (b.fixedOverhead || []).map((f) => {
+      const share =
+        typeof f.shareOfContext === "number"
+          ? f.shareOfContext
+          : b.currentContextTokens > 0
+            ? f.tokens / b.currentContextTokens
+            : 0;
+      return renderBreakdownRow({
+        label: f.name,
+        color: fixedCategoryColor(f.name),
+        tokens: f.tokens,
+        share,
+        tip: `${f.name}: ${ctx.fmt(f.tokens)} tokens (${f.itemsCount} items)`,
+      });
     });
-    const subLine = subParts.length > 0 ? subParts.join(" · ") : "Not present in snapshot";
     return `<div class="bd-sec">
       <div class="bd-sec-hdr">
         <span>1. Fixed Overhead</span>
         <span class="mono" title="${ctx.esc(`${ctx.fmt(b.fixedOverheadTotal)} tokens`)}">${ctx.fmtK(b.fixedOverheadTotal)} (${ctx.fmtPct(fixedShare)})</span>
       </div>
-      <div class="bd-sub mono">${subLine}</div>
+      ${rows.join("") || '<div class="muted">Not present in snapshot</div>'}
     </div>`;
   }
 
@@ -102,12 +119,14 @@
       const isDup = d.category === "File Reads (Duplicate)" && d.tokens > 0;
       const isTail =
         d.category === "Protocol & Signatures" || d.category === "Residual / Unattributed";
-      const cls = isDup ? "bd-dup-hi" : isTail ? "muted" : "";
-      const tip = `${d.category}: ${ctx.fmt(d.tokens)} tokens (${d.count} blocks)`;
-      return `<div class="bd-row ${cls}" title="${ctx.esc(tip)}">
-        <span class="bd-cat title-trunc"><span class="bd-dot" style="background:${categoryColor(d.category)};"></span><span class="title-trunc">${ctx.esc(d.category)}</span></span>
-        <span class="mono" style="flex-shrink:0;">${ctx.fmtK(d.tokens)} (${ctx.fmtPct(d.shareOfContext)})</span>
-      </div>`;
+      return renderBreakdownRow({
+        label: d.category,
+        color: categoryColor(d.category),
+        tokens: d.tokens,
+        share: d.shareOfContext,
+        tip: `${d.category}: ${ctx.fmt(d.tokens)} tokens (${d.count} blocks)`,
+        rowClass: isDup ? "bd-dup-hi" : isTail ? "muted" : "",
+      });
     });
     return `<div class="bd-sec">
       <div class="bd-sec-hdr">
@@ -176,7 +195,7 @@
     }
 
     const cap = Math.max(
-      (b.headroom && b.headroom.contextLimit) || activeContextLimit || 512000,
+      (b.headroom && b.headroom.contextLimit) || activeContextLimit || DEFAULT_CONTEXT_LIMIT,
       b.currentContextTokens || 0,
       1,
     );
@@ -278,7 +297,7 @@
   function onSessionState(session, contextLimit) {
     const nextId = session && session.conversationId ? session.conversationId : "";
     const nextTurns = session ? Number(session.turnCount || 0) : 0;
-    activeContextLimit = Number(contextLimit || 512000);
+    activeContextLimit = Number(contextLimit || DEFAULT_CONTEXT_LIMIT);
 
     if (nextId !== activeSessionId) {
       activeSessionId = nextId;

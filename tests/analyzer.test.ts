@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { analyzeSession, compareRoutingModes } from "../src/core/analyzer.ts";
 import type { GenTurnTelemetry } from "../src/core/gen-metadata.ts";
+import { DEFAULT_CONTEXT_LIMIT } from "../src/core/live-metrics.ts";
 import type { ToolStepRecord } from "../src/core/steps.ts";
 
 function makeTurn(overrides: Partial<GenTurnTelemetry> & { genIdx: number }): GenTurnTelemetry {
@@ -17,7 +18,7 @@ function makeTurn(overrides: Partial<GenTurnTelemetry> & { genIdx: number }): Ge
     thinkingTokens: 150,
     replyTokens: 50,
     estimatedContextTokens: fresh + cache,
-    contextLimitTokens: 512000,
+    contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
     latencyMs: 1000,
     ttftMs: 300,
     ...overrides,

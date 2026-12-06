@@ -11,6 +11,7 @@ import {
   type ContextStepRef,
 } from "../src/core/context-breakdown.ts";
 import type { GenTurnTelemetry } from "../src/core/gen-metadata.ts";
+import { DEFAULT_CONTEXT_LIMIT } from "../src/core/live-metrics.ts";
 import type { ToolStepRecord } from "../src/core/steps.ts";
 import { loadConversationRaw, loadLastGenBlob } from "../src/storage/bun-sqlite.ts";
 
@@ -171,7 +172,7 @@ describe("context-breakdown engine", () => {
       freshInput: 1037,
       cacheRead: 19_000,
       estimatedContext: 19_500,
-      contextLimit: 512_000,
+      contextLimit: DEFAULT_CONTEXT_LIMIT,
       ctxCategories: [
         { id: 1, name: "System Prompt", tokens: 5_000, itemsCount: 9 },
         { id: 2, name: "Tools", tokens: 8_000, itemsCount: 20 },
@@ -209,7 +210,7 @@ describe("context-breakdown engine", () => {
         thinkingTokens: 200,
         replyTokens: 300,
         estimatedContextTokens: 19_500,
-        contextLimitTokens: 512_000,
+        contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
         latencyMs: 1000,
         ttftMs: 200,
       },
@@ -242,7 +243,8 @@ describe("context-breakdown engine", () => {
     }
 
     // Headroom
-    expect(result.headroom.contextLimit).toBe(512_000);
+    expect(result.headroom.contextLimit).toBe(DEFAULT_CONTEXT_LIMIT);
+    expect(result.headroom.contextLimit).toBe(1_000_000);
     expect(result.headroom.to200kTokens).toBe(200_000 - 20_037);
     expect(result.headroom.over200k).toBe(false);
 
@@ -276,7 +278,7 @@ describe("context-breakdown engine", () => {
         thinkingTokens: 0,
         replyTokens: 200,
         estimatedContextTokens: 28_000,
-        contextLimitTokens: 512_000,
+        contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
         latencyMs: 500,
         ttftMs: 100,
       },
@@ -292,7 +294,7 @@ describe("context-breakdown engine", () => {
         thinkingTokens: 0,
         replyTokens: 200,
         estimatedContextTokens: 11_800,
-        contextLimitTokens: 512_000,
+        contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
         latencyMs: 500,
         ttftMs: 100,
       },
@@ -308,7 +310,7 @@ describe("context-breakdown engine", () => {
         thinkingTokens: 0,
         replyTokens: 200,
         estimatedContextTokens: 16_900,
-        contextLimitTokens: 512_000,
+        contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
         latencyMs: 500,
         ttftMs: 100,
       },
