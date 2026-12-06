@@ -82,8 +82,24 @@ el("btnTurnsEvents").addEventListener("click", () => {
   turnsMode = "events";
   render();
 });
+const breakdownUi = window.ContextBreakdownUI || null;
+if (breakdownUi) {
+  breakdownUi.init({
+    getFetcher: () => {
+      const sc = window.sidecar;
+      return sc && sc.fetch ? sc.fetch : window.fetch;
+    },
+    fmt,
+    fmtK,
+    fmtPct,
+    esc,
+  });
+  breakdownUi.bind();
+}
+
 el("sessionSelect").addEventListener("change", (e) => {
   pinnedId = e.target.value;
+  if (breakdownUi) breakdownUi.collapse();
   pollState();
 });
 el("ttlModelFilter").addEventListener("change", () => fetchTtlCurve(false));
@@ -95,6 +111,7 @@ el("activeBody").addEventListener("click", (e) => {
   if (!row) return;
   pinnedId = row.getAttribute("data-id") || "";
   el("sessionSelect").value = pinnedId;
+  if (breakdownUi) breakdownUi.collapse();
   pollState();
 });
 
@@ -311,7 +328,12 @@ function render() {
     renderTtlCurve();
     return;
   }
-  if (!s) return;
+  if (!s) {
+    if (breakdownUi && lastState) breakdownUi.onSessionState(null, lastState.contextLimit);
+    return;
+  }
+
+  if (breakdownUi) breakdownUi.onSessionState(s, lastState.contextLimit);
 
   const z = zoneStyle(lastState.zone);
   const ratio = Math.min(1, lastState.currentContextTokens / (lastState.contextLimit || 512000));

@@ -20,6 +20,14 @@
       --ci-high: #ea580c;
       --ci-danger: #dc2626;
       --ci-accent: #2563eb;
+      --ci-cat-fixed: color-mix(in srgb, var(--ci-fg) 42%, transparent);
+      --ci-cat-reads: color-mix(in srgb, #2563eb 78%, var(--ci-fg) 22%);
+      --ci-cat-dup: var(--ci-warn);
+      --ci-cat-writes: color-mix(in srgb, #16a34a 78%, var(--ci-fg) 22%);
+      --ci-cat-cmd: color-mix(in srgb, #ea580c 78%, var(--ci-fg) 22%);
+      --ci-cat-mcp: color-mix(in srgb, #0891b2 78%, var(--ci-fg) 22%);
+      --ci-cat-conv: color-mix(in srgb, #7c3aed 72%, var(--ci-fg) 28%);
+      --ci-cat-proto: color-mix(in srgb, var(--ci-fg) 24%, transparent);
     }
     * { box-sizing: border-box; }
     body { margin: 0; padding: 12px; font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 12px; color: var(--ci-fg); background: var(--ci-bg); }
@@ -58,6 +66,26 @@
     .active-row.selected { background: var(--ci-selected); }
     .low-tag { font-size: 9px; color: var(--ci-warn); opacity: 0.9; margin-left: 4px; }
     .low-tag.zero { color: var(--ci-muted); opacity: 0.7; }
+    .bd-details { margin-top: 8px; border-top: 1px solid var(--ci-border); padding-top: 6px; }
+    .bd-summary { list-style: none; display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--ci-muted); cursor: pointer; user-select: none; }
+    .bd-summary::-webkit-details-marker { display: none; }
+    .bd-summary:hover { color: var(--ci-fg); }
+    .bd-chev { display: inline-block; font-size: 10px; transition: transform .15s ease; }
+    .bd-details[open] > .bd-summary .bd-chev { transform: rotate(90deg); }
+    .bd-notice { margin-top: 6px; }
+    .bd-notice-btn { width: 100%; text-align: left; font-size: 11px; padding: 3px 7px; border-color: color-mix(in srgb, var(--ci-warn) 45%, transparent); color: var(--ci-warn); background: color-mix(in srgb, var(--ci-warn) 10%, transparent); }
+    .bd-body { margin-top: 7px; display: flex; flex-direction: column; gap: 7px; font-size: 11px; }
+    .bd-bar { display: flex; height: 6px; width: 100%; background: var(--ci-track); border-radius: 999px; overflow: hidden; gap: 1px; }
+    .bd-seg { height: 100%; min-width: 2px; }
+    .bd-sec { display: flex; flex-direction: column; gap: 3px; }
+    .bd-sec-hdr { display: flex; justify-content: space-between; font-weight: 600; color: var(--ci-fg); }
+    .bd-sub { color: var(--ci-muted); font-size: 10.5px; line-height: 1.35; }
+    .bd-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .bd-cat { display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .bd-dot { width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; }
+    .bd-dup-hi { color: var(--ci-warn); font-weight: 600; }
+    .bd-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding-top: 4px; border-top: 1px solid var(--ci-border); color: var(--ci-muted); font-size: 10.5px; }
+    .bd-btn { padding: 2px 7px; font-size: 10.5px; }
     .hidden { display: none; }
   </style>
 </head>
@@ -94,6 +122,16 @@
         <span id="ctxNumbers" title="Current turn total input tokens / model context window limit">0 / 512,000</span>
         <span id="ctxPct">0.0%</span>
       </div>
+      <details id="ctxBreakdownDetails" class="bd-details">
+        <summary id="ctxBreakdownSummary" class="bd-summary" title="On-demand context composition breakdown (Fixed Overhead, Dynamic Window, Duplicate Reads). Computed only when expanded.">
+          <span class="bd-chev" aria-hidden="true">▸</span>
+          <span>Context Breakdown</span>
+        </summary>
+        <div id="ctxBreakdownNotice" class="bd-notice hidden">
+          <button id="ctxBreakdownNoticeBtn" type="button" class="bd-notice-btn" title="New turns detected since last snapshot breakdown. Click to recompute.">New turns available · Refresh</button>
+        </div>
+        <div id="ctxBreakdownBody" class="bd-body"></div>
+      </details>
     </div>
 
     <div class="card">
@@ -226,6 +264,7 @@
     </div>
   </div>
 
+  <script src="/breakdown-ui.js"></script>
   <script src="/client.js"></script>
 </body>
 </html>

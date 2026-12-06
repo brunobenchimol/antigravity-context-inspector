@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { SidecarApp } from "sidecar_sdk";
 import { analyzeTtlCurve } from "../core/ttl-curve.ts";
 import { resolveAntigravityDataDir, resolveSidecarSnapDir } from "../storage/node-sqlite.ts";
+import type { ContextBreakdownRequest, SidecarContextBreakdownResponse } from "./breakdown.ts";
 import { SidecarService, type StateRequest } from "./cache.ts";
 import {
   DEFAULT_CONTEXT_LIMIT,
@@ -45,13 +46,18 @@ const app = new SidecarApp();
 
 app.page("/", () => {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
-  const js = readFileSync(new URL("./client.js", import.meta.url), "utf8");
+  const breakdownJs = readFileSync(new URL("./breakdown-ui.js", import.meta.url), "utf8");
+  const clientJs = readFileSync(new URL("./client.js", import.meta.url), "utf8");
   const versionLabel = sidecarVersion ? `v${sidecarVersion} ·` : "";
   return html
     .replace("<!--__APP_VERSION__-->", () => versionLabel)
-    .replace('<script src="/client.js"></script>', () => `<script>\n${js}\n</script>`);
+    .replace('<script src="/breakdown-ui.js"></script>', () => `<script>\n${breakdownJs}\n</script>`)
+    .replace('<script src="/client.js"></script>', () => `<script>\n${clientJs}\n</script>`);
 });
 
+app.page("/breakdown-ui.js", () =>
+  readFileSync(new URL("./breakdown-ui.js", import.meta.url), "utf8"),
+);
 app.page("/client.js", () => readFileSync(new URL("./client.js", import.meta.url), "utf8"));
 
 app.api<StateRequest, SidecarStateResponse>("/api/state", (data) => {
@@ -99,5 +105,25 @@ app.api<TtlCurveRequest, SidecarTtlCurveResponse>("/api/ttl-curve", (data) => {
     };
   }
 });
+
+app.api<ContextBreakdownRequest, SidecarContextBreakdownResponse>(
+  "/api/context-breakdown",
+  (data) => {
+    const req = data ?? {};
+    try {
+      return service.getContextBreakdown(req);
+    } catch (err) {
+      console.error("[agy-ctx-sidecar] /api/context-breakdown error:", err);
+      return {
+        breakdown: null,
+        signature: null,
+        turnCount: 0,
+        computedAtMs: Date.now(),
+        cached: false,
+        error: err instanceof Error ? err.message : "Failed to compute context breakdown",
+      };
+    }
+  },
+);
 
 app.run();

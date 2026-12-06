@@ -18,9 +18,16 @@ import {
   statDbSignatureNode,
   type DbFileSignature,
   type LiveConversationRaw,
+  type LoadConversationLiveOptions,
   type RecentDbEntry,
   type SummaryHint,
 } from "../storage/node-sqlite.ts";
+import {
+  ContextBreakdownService,
+  type ContextBreakdownCacheStats,
+  type ContextBreakdownRequest,
+  type SidecarContextBreakdownResponse,
+} from "./breakdown.ts";
 import {
   ACTIVE_SESSION_WINDOW_MS,
   MAX_ACTIVE_SESSIONS,
@@ -62,6 +69,7 @@ export interface SidecarServiceDeps {
     dir: string,
     conversationId: string,
     snapDir?: string,
+    options?: LoadConversationLiveOptions,
   ) => LiveConversationRaw | null;
   loadSummaryHints: (summariesDbPath: string, snapDir?: string) => Map<string, SummaryHint>;
 }
@@ -86,6 +94,7 @@ interface CachedSidecarSession {
 
 export class SidecarService {
   private readonly deps: SidecarServiceDeps;
+  private readonly breakdownService: ContextBreakdownService;
   private cachedSummaries: CachedSummaries | null = null;
   private readonly sessionCache = new Map<string, CachedSidecarSession>();
   private readonly stats: SidecarCacheStats = {
@@ -108,10 +117,25 @@ export class SidecarService {
       loadConversationLive: deps?.loadConversationLive ?? loadConversationLiveNode,
       loadSummaryHints: deps?.loadSummaryHints ?? loadSummaryHintsNode,
     };
+    this.breakdownService = new ContextBreakdownService(conversationsDir, snapDir, {
+      statDbSignature: this.deps.statDbSignature,
+      loadConversationLive: this.deps.loadConversationLive,
+    });
   }
 
   getStats(): SidecarCacheStats {
     return { ...this.stats };
+  }
+
+  getBreakdownStats(): ContextBreakdownCacheStats {
+    return this.breakdownService.getStats();
+  }
+
+  getContextBreakdown(
+    req: ContextBreakdownRequest = {},
+    nowMs = Date.now(),
+  ): SidecarContextBreakdownResponse {
+    return this.breakdownService.getContextBreakdown(req, nowMs);
   }
 
   private getHints(forceRefresh = false): Map<string, SummaryHint> {
