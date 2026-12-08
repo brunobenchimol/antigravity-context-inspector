@@ -281,6 +281,7 @@ describe("SidecarService WAL cache, activeSessions & ttl-curve", () => {
     try {
       const first = service.getState({ conversationId: "live-wal" }, nowMs);
       expect(first.session?.turnCount).toBe(1);
+      expect(first.session?.turns[0]?.timestampMs).toBe(nowMs - 20_200);
       expect(liveReads).toBe(2);
 
       // Append turn into -wal without closing DB
@@ -301,6 +302,7 @@ describe("SidecarService WAL cache, activeSessions & ttl-curve", () => {
 
       const second = service.getState({ conversationId: "live-wal" }, nowMs + 1000);
       expect(second.session?.turnCount).toBe(2);
+      expect(second.session?.turns[1]?.timestampMs).toBe(nowMs - 500);
       // Only live-wal was re-parsed; other.db remained cached
       expect(liveReads).toBe(3);
     } finally {

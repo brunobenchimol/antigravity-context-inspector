@@ -15,6 +15,7 @@ function makeTurn(overrides: Partial<TurnAnalysis> & { genIdx: number }): TurnAn
     replyTokens: 400,
     latencyMs: 1_000,
     ttftMs: 200,
+    timestampMs: null,
     gapFromPrevMs: 30_000,
     event: "NORMAL",
     precedingTools: [],

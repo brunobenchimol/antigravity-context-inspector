@@ -46,6 +46,25 @@ function formatMmSs(remMs) {
   return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
 }
 
+const pad2 = (n) => String(n).padStart(2, "0");
+
+function formatTurnTime(tsMs) {
+  if (typeof tsMs !== "number" || !Number.isFinite(tsMs) || tsMs <= 0) {
+    return { text: "—", title: "" };
+  }
+  const d = new Date(tsMs);
+  if (Number.isNaN(d.getTime())) return { text: "—", title: "" };
+  const dd = pad2(d.getDate());
+  const mm = pad2(d.getMonth() + 1);
+  const hh = pad2(d.getHours());
+  const mi = pad2(d.getMinutes());
+  const ss = pad2(d.getSeconds());
+  return {
+    text: `${dd}/${mm} ${hh}:${mi}:${ss}`,
+    title: `${dd}/${mm}/${d.getFullYear()} ${hh}:${mi}:${ss}`,
+  };
+}
+
 function zoneStyle(zone) {
   if (zone === "EVICTION_RISK") return { cls: "b-danger", color: "var(--ci-danger)", label: "EVICTION ≥300K" };
   if (zone === "LONG_CONTEXT") return { cls: "b-high", color: "var(--ci-high)", label: "LONG-CTX ≥200K" };
@@ -376,10 +395,12 @@ function render() {
       visibleTurns
         .map((t) => {
           const sign = t.deltaInputTokens >= 0 ? "+" : "";
-          return `<tr><td>${t.genIdx}</td><td title="${esc(t.event)}">${esc(t.event)}</td><td class="r">${fmtK(t.freshInputTokens)}</td><td class="r">${fmtK(t.cacheReadTokens)}</td><td class="r">${sign}${fmtK(t.deltaInputTokens)}</td></tr>`;
+          const time = formatTurnTime(t.timestampMs);
+          const timeTitle = time.title ? ` title="${esc(time.title)}"` : "";
+          return `<tr><td>${t.genIdx}</td><td class="mono nowrap"${timeTitle}>${time.text}</td><td title="${esc(t.event)}">${esc(t.event)}</td><td class="r">${fmtK(t.freshInputTokens)}</td><td class="r">${fmtK(t.cacheReadTokens)}</td><td class="r">${sign}${fmtK(t.deltaInputTokens)}</td></tr>`;
         })
         .join("") ||
-      `<tr><td colspan="5" class="muted">${eventsOnly ? "No non-normal events in this session" : "No turns"}</td></tr>`;
+      `<tr><td colspan="6" class="muted">${eventsOnly ? "No non-normal events in this session" : "No turns"}</td></tr>`;
 
     el("paretoBody").innerHTML =
       (s.toolPareto || [])

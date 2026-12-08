@@ -63,6 +63,7 @@
     .ws-line { margin-top: 4px; font-size: 11px; color: var(--ci-muted); }
     .tip { cursor: help; text-decoration: underline dotted color-mix(in srgb, var(--ci-fg) 35%, transparent); text-underline-offset: 2px; }
     .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .nowrap { white-space: nowrap; }
     .muted { color: var(--ci-muted); }
     .title-trunc { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     table { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
@@ -201,10 +202,11 @@
         </div>
       </div>
       <table style="margin-top:6px;">
-        <colgroup><col style="width:36px;" /><col style="width:auto;" /><col style="width:64px;" /><col style="width:64px;" /><col style="width:64px;" /></colgroup>
+        <colgroup><col style="width:32px;" /><col style="width:108px;" /><col style="width:auto;" /><col style="width:56px;" /><col style="width:56px;" /><col style="width:56px;" /></colgroup>
         <thead>
           <tr>
             <th class="tip" title="Generation turn index">T#</th>
+            <th class="tip" title="Local turn timestamp (DD/MM HH:MM:SS)">Time</th>
             <th class="tip" title="Turn classification (NORMAL, CACHE_BUST, MODEL_SWITCH, COMPACTION)">Event</th>
             <th class="r tip" title="Uncached input tokens billed at full rate in this turn">Fresh</th>
             <th class="r tip" title="Input tokens served from prompt cache in this turn">Cache</th>

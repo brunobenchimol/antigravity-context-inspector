@@ -14,6 +14,7 @@ import {
   type TtlCurveSessionInput,
 } from "../src/sidecar/state.ts";
 import { analyzeSession } from "../src/core/analyzer.ts";
+import { formatSessionInspectMd, formatTurnTime } from "../src/cli/formatters.ts";
 
 describe("sidecar state helpers", () => {
   test("normaliza URIs file://, barras Windows e caixa", () => {
@@ -202,5 +203,172 @@ describe("sidecar state helpers", () => {
       "win-upper",
       "win-uri",
     ]);
+  });
+
+  test("propaga timestampMs nos turnos do Sidecar e faz fallback para null quando ausente", () => {
+    const t0 = new Date(2026, 11, 8, 19, 21, 5).getTime();
+    const t1End = new Date(2026, 11, 8, 19, 22, 10).getTime();
+
+    const session = analyzeSession(
+      { conversationId: "ts-prop", title: "Timestamp Propagation", lastModifiedTime: "" },
+      [
+        {
+          genIdx: 0,
+          stepIndices: [1],
+          modelId: "gemini-4-hydrogen",
+          modelLabel: "Gemini 4 Hydrogen",
+          freshInputTokens: 20_000,
+          cacheReadTokens: 0,
+          totalInputTokens: 20_000,
+          totalOutputTokens: 100,
+          thinkingTokens: 50,
+          replyTokens: 50,
+          estimatedContextTokens: 20_000,
+          contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
+          latencyMs: 500,
+          ttftMs: 100,
+        },
+        {
+          genIdx: 1,
+          stepIndices: [2],
+          modelId: "gemini-4-hydrogen",
+          modelLabel: "Gemini 4 Hydrogen",
+          freshInputTokens: 5_000,
+          cacheReadTokens: 20_000,
+          totalInputTokens: 25_000,
+          totalOutputTokens: 100,
+          thinkingTokens: 50,
+          replyTokens: 50,
+          estimatedContextTokens: 25_000,
+          contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
+          latencyMs: 400,
+          ttftMs: 90,
+        },
+        {
+          genIdx: 2,
+          stepIndices: [3],
+          modelId: "gemini-4-hydrogen",
+          modelLabel: "Gemini 4 Hydrogen",
+          freshInputTokens: 2_000,
+          cacheReadTokens: 25_000,
+          totalInputTokens: 27_000,
+          totalOutputTokens: 100,
+          thinkingTokens: 50,
+          replyTokens: 50,
+          estimatedContextTokens: 27_000,
+          contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
+          latencyMs: 300,
+          ttftMs: 80,
+        },
+      ],
+      [
+        {
+          stepIdx: 1,
+          stepType: 132,
+          status: 3,
+          hasError: false,
+          callId: "c1",
+          toolName: "read_file",
+          target: "AGENTS.md",
+          argsBytes: 50,
+          resultBytes: 500,
+          payloadBytes: 600,
+          spilledToDisk: false,
+          createdAtMs: t0,
+          completedAtMs: t0 + 1000,
+          genIdxRef: 0,
+        },
+        {
+          stepIdx: 2,
+          stepType: 132,
+          status: 3,
+          hasError: false,
+          callId: "c2",
+          toolName: "edit_file",
+          target: "src/app.ts",
+          argsBytes: 50,
+          resultBytes: 200,
+          payloadBytes: 300,
+          spilledToDisk: false,
+          createdAtMs: null,
+          completedAtMs: t1End,
+          genIdxRef: 1,
+        },
+      ],
+    );
+
+    expect(session.turns.map((t) => t.timestampMs)).toEqual([t0, t1End, null]);
+  });
+
+  test("formata coluna Time em formatSessionInspectMd com DD/MM HH:MM:SS e fallback —", () => {
+    const t0 = new Date(2026, 11, 8, 19, 21, 5).getTime();
+    const t1 = new Date(2026, 11, 8, 19, 30, 0).getTime();
+
+    expect(formatTurnTime(t0)).toBe("08/12 19:21:05");
+    expect(formatTurnTime(null)).toBe("—");
+    expect(formatTurnTime(undefined)).toBe("—");
+    expect(formatTurnTime(0)).toBe("—");
+    expect(formatTurnTime(Number.NaN)).toBe("—");
+
+    const session = analyzeSession(
+      { conversationId: "inspect-time-1", title: "Inspect Time", lastModifiedTime: "2026-12-08" },
+      [
+        {
+          genIdx: 0,
+          stepIndices: [1],
+          modelId: "gemini-4-hydrogen",
+          modelLabel: "Gemini 4 Hydrogen",
+          freshInputTokens: 30_000,
+          cacheReadTokens: 0,
+          totalInputTokens: 30_000,
+          totalOutputTokens: 100,
+          thinkingTokens: 50,
+          replyTokens: 50,
+          estimatedContextTokens: 30_000,
+          contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
+          latencyMs: 500,
+          ttftMs: 100,
+        },
+        {
+          genIdx: 1,
+          stepIndices: [],
+          modelId: "gemini-4-hydrogen",
+          modelLabel: "Gemini 4 Hydrogen",
+          freshInputTokens: 32_000,
+          cacheReadTokens: 0,
+          totalInputTokens: 32_000,
+          totalOutputTokens: 100,
+          thinkingTokens: 50,
+          replyTokens: 50,
+          estimatedContextTokens: 32_000,
+          contextLimitTokens: DEFAULT_CONTEXT_LIMIT,
+          latencyMs: 500,
+          ttftMs: 100,
+        },
+      ],
+      [
+        {
+          stepIdx: 1,
+          stepType: 132,
+          status: 3,
+          hasError: false,
+          callId: "c1",
+          toolName: "read_file",
+          target: "AGENTS.md",
+          argsBytes: 50,
+          resultBytes: 500,
+          payloadBytes: 600,
+          spilledToDisk: false,
+          createdAtMs: t0,
+          completedAtMs: t1,
+          genIdxRef: 0,
+        },
+      ],
+    );
+
+    const md = formatSessionInspectMd(session);
+    expect(md).toContain("| Turno | Time | Evento | Fresh In | Cache Read | Total In | Δ In | Gap | Modelo |");
+    expect(md).toContain("| 0 | 08/12 19:21:05 | NORMAL | 30,000 | 0 | 30,000 | +30,000 | - | Gemini 4 Hydrogen |");
+    expect(md).toContain("| 1 | — | CACHE_BUST | 32,000 | 0 | 32,000 | +2,000 | - | Gemini 4 Hydrogen |");
   });
 });

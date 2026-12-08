@@ -26,6 +26,7 @@ export interface TurnAnalysis {
   replyTokens: number;
   latencyMs: number;
   ttftMs: number;
+  timestampMs: number | null;
   gapFromPrevMs: number | null;
   event: TurnEvent;
   precedingTools: ToolStepRecord[];
@@ -178,6 +179,7 @@ export function analyzeSession(
       .filter((x): x is ToolStepRecord => x !== undefined);
 
     const currRange = findTurnTimestampRange(currTools);
+    const timestampMs = currRange.min ?? currRange.max;
     const gapFromPrevMs =
       prevLastTs !== null && currRange.min !== null ? Math.max(0, currRange.min - prevLastTs) : null;
     if (currRange.max !== null) prevLastTs = currRange.max;
@@ -205,6 +207,7 @@ export function analyzeSession(
       replyTokens: curr.replyTokens,
       latencyMs: curr.latencyMs,
       ttftMs: curr.ttftMs,
+      timestampMs,
       gapFromPrevMs,
       event,
       precedingTools,

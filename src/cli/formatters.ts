@@ -6,6 +6,17 @@ const fmtNum = (n: number): string => n.toLocaleString("en-US");
 const fmtPct = (r: number): string => `${(r * 100).toFixed(1)}%`;
 const fmtKb = (b: number): string => `${(b / 1024).toFixed(1)} KB`;
 const shortId = (id: string): string => id.slice(0, 8);
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+
+/** Formats a local epoch timestamp as `DD/MM HH:MM:SS`, or `—` when unavailable. */
+export function formatTurnTime(timestampMs: number | null | undefined): string {
+  if (typeof timestampMs !== "number" || !Number.isFinite(timestampMs) || timestampMs <= 0) {
+    return "—";
+  }
+  const d = new Date(timestampMs);
+  if (Number.isNaN(d.getTime())) return "—";
+  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
 
 function renderRoutingTable(buckets: RoutingBucketStats[]): string[] {
   const lines = [
@@ -147,15 +158,15 @@ export function formatSessionInspectMd(s: SessionAnalysis, breakdown?: ContextBr
     "",
     "## Eventos Relevantes na Curva (Cache Busts / Compactações / Troca de Modelo)",
     "",
-    "| Turno | Evento | Fresh In | Cache Read | Total In | Δ In | Gap | Modelo |",
-    "| ---: | :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
+    "| Turno | Time | Evento | Fresh In | Cache Read | Total In | Δ In | Gap | Modelo |",
+    "| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
   );
 
   const notable = s.turns.filter((t) => t.event !== "NORMAL" || t.genIdx === 0);
   for (const t of notable) {
     const gapStr = t.gapFromPrevMs !== null ? `${Math.round(t.gapFromPrevMs / 1000)}s` : "-";
     lines.push(
-      `| ${t.genIdx} | ${t.event} | ${fmtNum(t.freshInputTokens)} | ${fmtNum(t.cacheReadTokens)} | ${fmtNum(t.totalInputTokens)} | ${t.deltaInputTokens >= 0 ? "+" : ""}${fmtNum(t.deltaInputTokens)} | ${gapStr} | ${t.modelLabel} |`,
+      `| ${t.genIdx} | ${formatTurnTime(t.timestampMs)} | ${t.event} | ${fmtNum(t.freshInputTokens)} | ${fmtNum(t.cacheReadTokens)} | ${fmtNum(t.totalInputTokens)} | ${t.deltaInputTokens >= 0 ? "+" : ""}${fmtNum(t.deltaInputTokens)} | ${gapStr} | ${t.modelLabel} |`,
     );
   }
 
