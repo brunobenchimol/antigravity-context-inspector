@@ -11,9 +11,12 @@ export interface ToolStepRecord {
   stepType: number;
   status: number;
   hasError: boolean;
+  isError?: boolean;
   callId: string;
   toolName: string;
   target: string;
+  targetPath?: string;
+  commandLine?: string;
   argsBytes: number;
   resultBytes: number;
   payloadBytes: number;
@@ -22,6 +25,8 @@ export interface ToolStepRecord {
   completedAtMs: number | null;
   genIdxRef: number | null;
 }
+
+export type ParsedStep = ToolStepRecord;
 
 const PATH_KEYS = new Set(["Path", "path", "AbsolutePath", "TargetFile"]);
 const TARGET_KEYS = [
@@ -34,22 +39,51 @@ const TARGET_KEYS = [
   "ToolName",
   "ServerName",
 ] as const;
+const RUN_CMD_EXIT_ERR_RE = /^Command exited with code ([1-9]\d*)\b/i;
 
-function extractTarget(toolName: string, argsJson: string): string {
-  if (!argsJson) return "";
+function extractArgsFields(
+  toolName: string,
+  argsJson: string,
+): { target: string; targetPath?: string; commandLine?: string } {
+  if (!argsJson) return { target: toolName };
   try {
     const parsed = JSON.parse(argsJson) as Record<string, unknown>;
+    let targetPath: string | undefined;
+    for (const key of PATH_KEYS) {
+      const val = parsed[key];
+      if (typeof val === "string" && val.length > 0) {
+        targetPath = val;
+        break;
+      }
+    }
+
+    const rawCmd = parsed.CommandLine ?? parsed.commandLine;
+    const commandLine = typeof rawCmd === "string" && rawCmd.length > 0 ? rawCmd : undefined;
+
+    let target = toolName;
     for (const key of TARGET_KEYS) {
       const val = parsed[key];
       if (typeof val === "string" && val.length > 0) {
-        if (PATH_KEYS.has(key)) return val;
-        return val.length > 120 ? `${val.slice(0, 117)}...` : val;
+        target = PATH_KEYS.has(key) ? val : val.length > 120 ? `${val.slice(0, 117)}...` : val;
+        break;
       }
     }
+
+    return {
+      target,
+      ...(targetPath !== undefined ? { targetPath } : {}),
+      ...(commandLine !== undefined ? { commandLine } : {}),
+    };
   } catch {
     // Argumentos parciais ou não-JSON não devem quebrar a auditoria
   }
-  return toolName;
+  return { target: toolName };
+}
+
+function isRunCommandNonZeroExit(toolName: string, resultTextBytes: Uint8Array | null | undefined): boolean {
+  if (toolName !== "run_command" || !resultTextBytes || resultTextBytes.length === 0) return false;
+  const head = new TextDecoder().decode(resultTextBytes.subarray(0, 48));
+  return RUN_CMD_EXIT_ERR_RE.test(head);
 }
 
 export function parseToolStep(
@@ -82,14 +116,20 @@ export function parseToolStep(
   const resultTextBytes = getBytes(res, 1);
   const artifactUri = getString(res, 7);
 
+  const fields = extractArgsFields(toolName, argsJson);
+  const isError = hasError || status === 4 || status === 7 || isRunCommandNonZeroExit(toolName, resultTextBytes);
+
   return {
     stepIdx,
     stepType,
     status,
     hasError,
+    isError,
     callId,
     toolName,
-    target: extractTarget(toolName, argsJson),
+    target: fields.target,
+    ...(fields.targetPath !== undefined ? { targetPath: fields.targetPath } : {}),
+    ...(fields.commandLine !== undefined ? { commandLine: fields.commandLine } : {}),
     argsBytes: new TextEncoder().encode(argsJson).length,
     resultBytes: resultTextBytes ? resultTextBytes.length : 0,
     payloadBytes: payload.length,

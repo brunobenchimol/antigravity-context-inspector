@@ -93,6 +93,10 @@ bun run dev models --workspace <project>
 bun run dev ttl-curve
 bun run dev ttl-curve --model hydrogen --workspace <project> --limit 50
 
+# Mineração empírica de padrões de uso (ociosidade de prefixo/MCP, comandos, co-edições e Passo 0)
+bun run dev mine
+bun run dev mine --workspace <project> --min-turns 5 --days 30 --domain-path /cases/
+
 # Radar ao vivo multi-sessão no terminal (baixo I/O com cache por assinatura .db/-wal)
 bun run dev watch
 bun run dev watch --interval 15 --limit 3 --max-idle 60 --workspace <project>

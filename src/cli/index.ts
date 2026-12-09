@@ -20,6 +20,7 @@ import {
   formatRoutingComparisonMd,
   formatTtlCurveMd,
 } from "./formatters.ts";
+import { executeMineReport, formatMineReportMd } from "./mine-formatter.ts";
 import { parseWatchArgs, runWatchCommand } from "./watch.ts";
 
 interface CliFlags {
@@ -32,6 +33,9 @@ interface CliFlags {
   includeSubagents: boolean;
   minTurns: number;
   hasExplicitLast: boolean;
+  days?: number;
+  baselineT0?: number;
+  domainPath?: string;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -70,6 +74,14 @@ function parseArgs(argv: string[]): { cmd: string; positional: string[]; flags: 
       flags.includeSubagents = true;
     } else if (arg === "--min-turns" && argv[i + 1]) {
       flags.minTurns = parsePositiveInt(argv[++i], 5);
+    } else if (arg === "--days" && argv[i + 1]) {
+      const n = parsePositiveInt(argv[++i], 0);
+      if (n > 0) flags.days = n;
+    } else if (arg === "--baseline-t0" && argv[i + 1]) {
+      const n = parsePositiveInt(argv[++i], 0);
+      if (n > 0) flags.baselineT0 = n;
+    } else if (arg === "--domain-path" && argv[i + 1]) {
+      flags.domainPath = argv[++i]!;
     } else if (!arg.startsWith("-")) {
       positional.push(arg);
     }
@@ -156,8 +168,8 @@ function resolveTargetSummary(sessions: SessionSummary[], query: string): Sessio
   );
 }
 
-export interface SessionScanResult {
-  analyses: SessionAnalysis[];
+export interface SessionScanResult<T = SessionAnalysis> {
+  analyses: T[];
   attempted: number;
   skippedEmpty: number;
   skippedErrors: number;
@@ -168,14 +180,17 @@ export interface SessionScanResult {
  * Scans matched sessions wrapping each DB read/parse in an individual try/catch
  * so corrupted or transient `.db` files are counted and skipped instead of aborting.
  */
-export function scanSessionsResilient(
+export function scanSessionsResilient<T = SessionAnalysis>(
   conversationsDir: string,
   matchedSessions: SessionSummary[],
   limit?: number,
-  analyzeOne: (dir: string, summary: SessionSummary) => SessionAnalysis | null = runSessionAnalysis,
-): SessionScanResult {
+  analyzeOne: (dir: string, summary: SessionSummary) => T | null = runSessionAnalysis as (
+    dir: string,
+    summary: SessionSummary,
+  ) => T | null,
+): SessionScanResult<T> {
   const maxSessions = limit ?? matchedSessions.length;
-  const analyses: SessionAnalysis[] = [];
+  const analyses: T[] = [];
   const failedConversationIds: string[] = [];
   let attempted = 0;
   let skippedEmpty = 0;
@@ -225,6 +240,8 @@ Comandos:
   models [--workspace <filtro>] [--min-turns 5]   Comparativo Orchestrator vs. Modelo Fixo
   ttl-curve [--model <texto>] [--workspace <filtro>] [--limit <n>]
                                                   Curva empírica de TTL do Prompt Cache
+  mine [--workspace <all|nome>] [--min-turns 5] [--days <N>] [--baseline-t0 <N>] [--domain-path <substr>]
+                                                  Mineração empírica de padrões de uso
   watch [--interval 10] [--limit 5] [--workspace <filtro>] [--sessions <id1,id2>] [--once]
                                                   Radar ao vivo multi-sessão no terminal
 
@@ -351,6 +368,27 @@ Opções:
     const report = compareRoutingModes(flags.workspace || "ALL", analyses, flags.minTurns);
     console.log(
       flags.format === "json" ? JSON.stringify(report, null, 2) : formatRoutingComparisonMd(report),
+    );
+    return;
+  }
+
+  if (cmd === "mine") {
+    const report = executeMineReport(
+      paths.conversationsDir,
+      sessions,
+      {
+        workspace: flags.workspace || "all",
+        minTurns: flags.minTurns,
+        days: flags.days,
+        baselineT0: flags.baselineT0,
+        domainPath: flags.domainPath,
+        includeSubagents: flags.includeSubagents,
+        format: flags.format,
+      },
+      scanSessionsResilient,
+    );
+    console.log(
+      flags.format === "json" ? JSON.stringify(report, null, 2) : formatMineReportMd(report),
     );
     return;
   }
