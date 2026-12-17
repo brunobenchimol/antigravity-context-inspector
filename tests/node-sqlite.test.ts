@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { statDbSignature } from "../src/storage/bun-sqlite.ts";
+import { parseToolStep } from "../src/core/steps.ts";
+import { loadConversationRaw, statDbSignature } from "../src/storage/bun-sqlite.ts";
 import {
   listAllConversationsNode,
   listRecentConversationsNode,
@@ -180,5 +181,77 @@ describe("node-sqlite WAL signature & snapshot isolation", () => {
     const hints = loadSummaryHintsNode(summariesPath, snapDir);
     expect(hints.get("abc-123")?.title).toBe("Test Session");
     expect(readdirSync(snapDir)).toEqual([]);
+
+    const summariesUrisPath = join(dir, "conversation_summaries_uris.db");
+    const db2 = new Database(summariesUrisPath);
+    db2.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT,
+        workspace_uris TEXT
+      );
+    `);
+    db2.query("INSERT INTO conversation_summaries (conversation_id, title, workspace_uris) VALUES (?, ?, ?)").run(
+      "def-456",
+      "URI Session",
+      JSON.stringify(["file:///C:/Repo/Alpha"]),
+    );
+    db2.close();
+
+    const hints2 = loadSummaryHintsNode(summariesUrisPath, snapDir);
+    expect(hints2.get("def-456")?.workspaces).toEqual(["C:/Repo/Alpha"]);
+    expect(readdirSync(snapDir)).toEqual([]);
+  });
+
+  test("loadConversationLiveNode tem paridade com loadConversationRaw em status, error_details e parseToolStep", () => {
+    const dir = makeTempDir();
+    const convDir = join(dir, "conversations");
+    const snapDir = join(dir, "snapshots");
+    mkdirSync(convDir, { recursive: true });
+
+    const enc = new TextEncoder();
+    const varint = (v: number): number[] => {
+      const out: number[] = [];
+      let n = v >>> 0;
+      while (n >= 0x80) { out.push((n & 0x7f) | 0x80); n >>>= 7; }
+      out.push(n);
+      return out;
+    };
+    const fBytes = (f: number, b: number[]): number[] => [...varint((f << 3) | 2), ...varint(b.length), ...b];
+    const fStr = (f: number, s: string): number[] => fBytes(f, [...enc.encode(s)]);
+    const stepPayload = (tool: string, args: Record<string, unknown>, outText: string): Uint8Array => {
+      const call = [...fStr(1, "c1"), ...fStr(2, tool), ...fStr(3, JSON.stringify(args))];
+      const meta = fBytes(4, call);
+      const exec = fBytes(2, fStr(1, outText));
+      return new Uint8Array([...fBytes(5, meta), ...fBytes(140, exec)]);
+    };
+
+    const dbPath = join(convDir, "parity-1.db");
+    const db = new Database(dbPath);
+    db.exec("PRAGMA journal_mode = WAL;");
+    db.exec(`
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, error_details TEXT, step_payload BLOB);
+    `);
+    db.query("INSERT INTO gen_metadata (idx, data) VALUES (0, ?)").run(new Uint8Array([0x08, 0x01]));
+    db.query("INSERT INTO steps (idx, step_type, status, error_details, step_payload) VALUES (?, ?, ?, ?, ?)").run(
+      1, 132, 3, null, stepPayload("run_command", { CommandLine: "bun test" }, "Command exited with code 2."),
+    );
+    db.query("INSERT INTO steps (idx, step_type, status, error_details, step_payload) VALUES (?, ?, ?, ?, ?)").run(
+      2, 132, 7, "disk full", stepPayload("write_file", { Path: "/repo/a.ts" }, ""),
+    );
+    db.close();
+
+    const bunRaw = loadConversationRaw(convDir, "parity-1", { includeLastGenBlob: true })!;
+    const nodeRaw = loadConversationLiveNode(convDir, "parity-1", snapDir, { includeLastGenBlob: true })!;
+
+    expect(nodeRaw.stepRows.length).toBe(bunRaw.stepRows.length);
+    const bunSteps = bunRaw.stepRows.map((r) => parseToolStep(r.idx, r.step_type, r.status, r.has_error === 1, r.step_payload));
+    const nodeSteps = nodeRaw.stepRows.map((r) => parseToolStep(r.idx, r.step_type, r.status, r.has_error === 1, r.step_payload));
+    expect(nodeSteps).toEqual(bunSteps);
+    expect(nodeSteps[0]?.commandLine).toBe("bun test");
+    expect(nodeSteps[0]?.isError).toBe(true);
+    expect(nodeSteps[1]?.targetPath).toBe("/repo/a.ts");
+    expect(nodeSteps[1]?.isError).toBe(true);
   });
 });

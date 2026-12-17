@@ -55,6 +55,17 @@ export interface ActiveSessionSummary {
   turnCount: number;
 }
 
+export interface StateRequest {
+  conversationId?: string;
+  workspaceUris?: string[];
+  activeConversationId?: string;
+  preloadProbe?: {
+    href: string;
+    sidecarKeys: string[];
+    agentKeys: string[];
+  };
+}
+
 export interface SidecarStateResponse {
   session: SessionAnalysis | null;
   workspaceRoot: string | null;

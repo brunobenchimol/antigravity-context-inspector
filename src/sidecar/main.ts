@@ -5,6 +5,7 @@ import { analyzeTtlCurve } from "../core/ttl-curve.ts";
 import { resolveAntigravityDataDir, resolveSidecarSnapDir } from "../storage/node-sqlite.ts";
 import type { ContextBreakdownRequest, SidecarContextBreakdownResponse } from "./breakdown.ts";
 import { SidecarService, type StateRequest } from "./cache.ts";
+import type { SessionHygieneRequest, SidecarSessionHygieneResponse } from "./hygiene.ts";
 import {
   DEFAULT_CONTEXT_LIMIT,
   type SidecarStateResponse,
@@ -47,6 +48,7 @@ const app = new SidecarApp();
 app.page("/", () => {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   const breakdownJs = readFileSync(new URL("./breakdown-ui.js", import.meta.url), "utf8");
+  const hygieneJs = readFileSync(new URL("./hygiene-ui.js", import.meta.url), "utf8");
   const clientJs = readFileSync(new URL("./client.js", import.meta.url), "utf8");
   const versionLabel = sidecarVersion ? `v${sidecarVersion} ·` : "";
   return html
@@ -56,11 +58,15 @@ app.page("/", () => {
       '<script src="/breakdown-ui.js"></script>',
       () => `<script>\nwindow.__DEFAULT_CONTEXT_LIMIT__ = ${DEFAULT_CONTEXT_LIMIT};\n${breakdownJs}\n</script>`,
     )
+    .replace('<script src="/hygiene-ui.js"></script>', () => `<script>\n${hygieneJs}\n</script>`)
     .replace('<script src="/client.js"></script>', () => `<script>\n${clientJs}\n</script>`);
 });
 
 app.page("/breakdown-ui.js", () =>
   readFileSync(new URL("./breakdown-ui.js", import.meta.url), "utf8"),
+);
+app.page("/hygiene-ui.js", () =>
+  readFileSync(new URL("./hygiene-ui.js", import.meta.url), "utf8"),
 );
 app.page("/client.js", () => readFileSync(new URL("./client.js", import.meta.url), "utf8"));
 
@@ -125,6 +131,26 @@ app.api<ContextBreakdownRequest, SidecarContextBreakdownResponse>(
         computedAtMs: Date.now(),
         cached: false,
         error: err instanceof Error ? err.message : "Failed to compute context breakdown",
+      };
+    }
+  },
+);
+
+app.api<SessionHygieneRequest, SidecarSessionHygieneResponse>(
+  "/api/session-hygiene",
+  (data) => {
+    const req = data ?? {};
+    try {
+      return service.getSessionHygiene(req);
+    } catch (err) {
+      console.error("[agy-ctx-sidecar] /api/session-hygiene error:", err);
+      return {
+        report: null,
+        signature: null,
+        turnCount: 0,
+        computedAtMs: Date.now(),
+        cached: false,
+        error: err instanceof Error ? err.message : "Failed to compute session hygiene",
       };
     }
   },

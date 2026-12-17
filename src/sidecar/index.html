@@ -54,6 +54,7 @@
     .b-warn { background: color-mix(in srgb, var(--ci-warn) 20%, transparent); color: var(--ci-warn); }
     .b-high { background: color-mix(in srgb, var(--ci-high) 20%, transparent); color: var(--ci-high); }
     .b-danger { background: color-mix(in srgb, var(--ci-danger) 20%, transparent); color: var(--ci-danger); }
+    .b-neutral { background: color-mix(in srgb, var(--ci-fg) 10%, transparent); color: var(--ci-fg); }
     .bar-bg { height: 10px; background: var(--ci-track); border-radius: 999px; overflow: hidden; margin: 8px 0; }
     .bar-fill { height: 100%; width: 0%; transition: width .25s ease; }
     .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -76,6 +77,7 @@
     .low-tag { font-size: 9px; color: var(--ci-warn); opacity: 0.9; margin-left: 4px; }
     .low-tag.zero { color: var(--ci-muted); opacity: 0.7; }
     .bd-details { margin-top: 10px; border-top: 1px solid var(--ci-border); padding-top: 8px; }
+    .bd-details.bd-card-top { margin-top: 0; border-top: 0; padding-top: 0; }
     .bd-summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ci-fg) 22%, transparent); background: color-mix(in srgb, var(--ci-fg) 5%, transparent); font-size: 11px; font-weight: 600; color: var(--ci-fg); cursor: pointer; user-select: none; transition: background .15s ease, border-color .15s ease; }
     .bd-summary::-webkit-details-marker { display: none; }
     .bd-summary:hover { background: color-mix(in srgb, var(--ci-fg) 11%, transparent); border-color: color-mix(in srgb, var(--ci-fg) 34%, transparent); }
@@ -96,6 +98,12 @@
     .bd-dup-hi { color: var(--ci-warn); font-weight: 600; }
     .bd-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding-top: 4px; border-top: 1px solid var(--ci-border); color: var(--ci-muted); font-size: 10.5px; }
     .bd-btn { padding: 2px 7px; font-size: 10.5px; }
+    .hyg-alerts { display: flex; flex-direction: column; gap: 4px; }
+    .hyg-alert { display: flex; align-items: flex-start; gap: 6px; padding: 3px 6px; border-radius: 6px; background: color-mix(in srgb, var(--ci-fg) 3%, transparent); border: 1px solid var(--ci-border); }
+    .hyg-alert-msg { color: var(--ci-fg); line-height: 1.35; }
+    .hyg-kv-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .hyg-kv { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; border-radius: 6px; background: color-mix(in srgb, var(--ci-fg) 3%, transparent); border: 1px solid var(--ci-border); min-width: 0; }
+    .hyg-subhdr { margin-top: 4px; font-size: 10.5px; font-weight: 600; }
     .hidden { display: none; }
   </style>
 </head>
@@ -194,6 +202,18 @@
 
   <div id="viewTurns" class="col hidden">
     <div class="card">
+      <details id="sessionHygieneDetails" class="bd-details bd-card-top">
+        <summary id="sessionHygieneSummary" class="bd-summary" title="On-demand Session Hygiene diagnostics (alerts, prefix baseline, Step 0 probe, commands, write churn, duplicate reads). Computed only when expanded.">
+          <span class="bd-chev" aria-hidden="true">▸</span>
+          <span>Session Hygiene</span>
+        </summary>
+        <div id="sessionHygieneNotice" class="bd-notice hidden">
+          <button id="sessionHygieneNoticeBtn" type="button" class="bd-notice-btn" title="New turns detected since last hygiene snapshot. Click to recompute.">New turns available · Refresh</button>
+        </div>
+        <div id="sessionHygieneBody" class="bd-body"></div>
+      </details>
+    </div>
+    <div class="card">
       <div class="row between">
         <strong id="turnsTitle">Last 12 Turns</strong>
         <div class="seg">
@@ -276,6 +296,7 @@
   </div>
 
   <script src="/breakdown-ui.js"></script>
+  <script src="/hygiene-ui.js"></script>
   <script src="/client.js"></script>
 </body>
 </html>

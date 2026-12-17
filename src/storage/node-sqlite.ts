@@ -2,23 +2,10 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, 
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ReadOnlyDb } from "./driver.ts";
+import { parseWorkspaceUris, type RawGenRow, type RawStepRow, type ReadOnlyDb } from "./driver.ts";
 import { statDbSignature, type DbFileSignature } from "./wal-signature.ts";
 
-export { statDbSignature as statDbSignatureNode, type DbFileSignature };
-
-export interface RawGenRow {
-  idx: number;
-  data: Uint8Array;
-}
-
-export interface RawStepRow {
-  idx: number;
-  step_type: number;
-  status: number;
-  has_error: number;
-  step_payload: Uint8Array | null;
-}
+export { statDbSignature as statDbSignatureNode, type DbFileSignature, type RawGenRow, type RawStepRow };
 
 interface NodeDatabaseSync {
   prepare(sql: string): {
@@ -238,6 +225,18 @@ export interface SummaryHint {
   workspaces: string[];
 }
 
+function parseSummaryWorkspaces(ws: unknown): string[] {
+  if (typeof ws !== "string") return [];
+  const trimmed = ws.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith("[")) return parseWorkspaceUris(trimmed);
+  return trimmed
+    .split(/[,\n]/)
+    .map((w) => w.trim())
+    .filter(Boolean)
+    .flatMap((w) => parseWorkspaceUris(w));
+}
+
 /**
  * Leitura defensiva de metadados em conversation_summaries.db via snapshot WAL.
  * Não falha caso o schema interno do resumo mude entre versões do Antigravity.
@@ -266,7 +265,9 @@ export function loadSummaryHintsNode(
       const cols = db.all<{ name: string }>(`PRAGMA table_info("${name}")`).map((c) => c.name);
       const idCol = cols.find((c) => c === "conversation_id" || c === "id");
       const titleCol = cols.find((c) => c === "title" || c === "summary");
-      const wsCol = cols.find((c) => c === "workspace" || c === "workspace_uri" || c === "workspaces");
+      const wsCol = cols.find(
+        (c) => c === "workspace_uris" || c === "workspace" || c === "workspace_uri" || c === "workspaces",
+      );
       if (!idCol || !titleCol) continue;
 
       const sql = wsCol
@@ -275,11 +276,11 @@ export function loadSummaryHintsNode(
       const rows = db.all<{ id: unknown; title: unknown; ws?: unknown }>(sql);
       for (const r of rows) {
         if (typeof r.id !== "string" || typeof r.title !== "string") continue;
-        const workspaces =
-          typeof r.ws === "string" && r.ws.trim()
-            ? r.ws.split(/[,\n]/).map((w) => w.trim()).filter(Boolean)
-            : [];
-        map.set(r.id, { conversationId: r.id, title: r.title, workspaces });
+        map.set(r.id, {
+          conversationId: r.id,
+          title: r.title,
+          workspaces: parseSummaryWorkspaces(r.ws),
+        });
       }
       if (map.size > 0) break;
     }

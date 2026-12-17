@@ -101,24 +101,31 @@ el("btnTurnsEvents").addEventListener("click", () => {
   turnsMode = "events";
   render();
 });
+const uiHelpers = {
+  getFetcher: () => {
+    const sc = window.sidecar;
+    return sc && sc.fetch ? sc.fetch : window.fetch;
+  },
+  fmt,
+  fmtK,
+  fmtPct,
+  esc,
+};
 const breakdownUi = window.ContextBreakdownUI || null;
 if (breakdownUi) {
-  breakdownUi.init({
-    getFetcher: () => {
-      const sc = window.sidecar;
-      return sc && sc.fetch ? sc.fetch : window.fetch;
-    },
-    fmt,
-    fmtK,
-    fmtPct,
-    esc,
-  });
+  breakdownUi.init(uiHelpers);
   breakdownUi.bind();
+}
+const hygieneUi = window.SessionHygieneUI || null;
+if (hygieneUi) {
+  hygieneUi.init(uiHelpers);
+  hygieneUi.bind();
 }
 
 el("sessionSelect").addEventListener("change", (e) => {
   pinnedId = e.target.value;
   if (breakdownUi) breakdownUi.collapse();
+  if (hygieneUi) hygieneUi.collapse();
   pollState();
 });
 el("ttlModelFilter").addEventListener("change", () => fetchTtlCurve(false));
@@ -131,6 +138,7 @@ el("activeBody").addEventListener("click", (e) => {
   pinnedId = row.getAttribute("data-id") || "";
   el("sessionSelect").value = pinnedId;
   if (breakdownUi) breakdownUi.collapse();
+  if (hygieneUi) hygieneUi.collapse();
   pollState();
 });
 
@@ -349,10 +357,12 @@ function render() {
   }
   if (!s) {
     if (breakdownUi && lastState) breakdownUi.onSessionState(null, lastState.contextLimit);
+    if (hygieneUi) hygieneUi.onSessionState(null);
     return;
   }
 
   if (breakdownUi) breakdownUi.onSessionState(s, lastState.contextLimit);
+  if (hygieneUi) hygieneUi.onSessionState(s);
 
   const z = zoneStyle(lastState.zone);
   const defaultLimit = Number(window.__DEFAULT_CONTEXT_LIMIT__) || 1_000_000;

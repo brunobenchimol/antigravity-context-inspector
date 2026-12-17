@@ -132,6 +132,7 @@ A interface do Sidecar é padronizada em inglês para alinhar com os termos téc
 | Termo na UI | Significado |
 | :--- | :--- |
 | **`Last 12` \| `Events Only`** | Alterna a tabela de turnos entre os últimos 12 turnos em ordem reversa (`Last 12`) ou apenas turnos com eventos relevantes (`t.event !== "NORMAL"`, como `CACHE_BUST`, `CACHE_BUST_TTL`, `MODEL_SWITCH` e `COMPACTION`). |
+| **Session Hygiene** *(sob demanda)* | Accordion colapsável no topo da aba `Turns & AUC` (fechado por padrão; nunca roda no polling de 5s nem em `TTL Curve`). Ao expandir, chama `POST /api/session-hygiene` (cache LRU de 10 sessões por assinatura `.db`/`-wal` + `domainPath`) e exibe badges de diagnóstico (`OK` / `WARN` / `HIGH`), **Identity & Prefix** (perfil, `T0 Fresh` vs. `Baseline`, `MCP calls`, `Idle T0 Est.`), **Step 0 (`T1–T3`)** (subagente vs. sonda implícita, `Early Read AUC` e top 5 arquivos), **Commands & Writes** (top 5 comandos normalizados, `% inline script`, cadeias `A → B`, top 5 arquivos editados e resumo único/duplicado da janela ativa) e botão **`Refresh`**. Colapsa ao trocar de conversa e exibe `New turns available · Refresh` sem recálculo automático caso cheguem novos turnos enquanto aberto. |
 | **T#** | Índice sequencial do turno na sessão. |
 | **Event** | Classificação do turno (`NORMAL`, `CACHE_BUST`, `MODEL_SWITCH`, `COMPACTION`, etc.). |
 | **Fresh / Cache** | Tokens de entrada não cacheados (`Fresh`) e servidos do cache (`Cache`) naquele turno específico. |

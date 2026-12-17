@@ -29,6 +29,12 @@ import {
   type SidecarContextBreakdownResponse,
 } from "./breakdown.ts";
 import {
+  SessionHygieneService,
+  type SessionHygieneCacheStats,
+  type SessionHygieneRequest,
+  type SidecarSessionHygieneResponse,
+} from "./hygiene.ts";
+import {
   ACTIVE_SESSION_WINDOW_MS,
   MAX_ACTIVE_SESSIONS,
   collectTtlCurveFilterOptions,
@@ -39,20 +45,12 @@ import {
   type SessionCandidate,
   type SidecarStateResponse,
   type SidecarTtlCurveResponse,
+  type StateRequest,
   type TtlCurveRequest,
   type TtlCurveSessionInput,
 } from "./state.ts";
 
-export interface StateRequest {
-  conversationId?: string;
-  workspaceUris?: string[];
-  activeConversationId?: string;
-  preloadProbe?: {
-    href: string;
-    sidecarKeys: string[];
-    agentKeys: string[];
-  };
-}
+export type { StateRequest };
 
 export interface SidecarCacheStats {
   summariesReloads: number;
@@ -95,6 +93,7 @@ interface CachedSidecarSession {
 export class SidecarService {
   private readonly deps: SidecarServiceDeps;
   private readonly breakdownService: ContextBreakdownService;
+  private readonly hygieneService: SessionHygieneService;
   private cachedSummaries: CachedSummaries | null = null;
   private readonly sessionCache = new Map<string, CachedSidecarSession>();
   private readonly stats: SidecarCacheStats = {
@@ -121,21 +120,24 @@ export class SidecarService {
       statDbSignature: this.deps.statDbSignature,
       loadConversationLive: this.deps.loadConversationLive,
     });
+    this.hygieneService = new SessionHygieneService(conversationsDir, snapDir, {
+      statDbSignature: this.deps.statDbSignature,
+      loadConversationLive: this.deps.loadConversationLive,
+      resolveHint: (conversationId) => {
+        const hint = this.getHints(false).get(conversationId);
+        return hint ? { title: hint.title, workspaceUris: hint.workspaces } : null;
+      },
+    });
   }
 
-  getStats(): SidecarCacheStats {
-    return { ...this.stats };
-  }
-
-  getBreakdownStats(): ContextBreakdownCacheStats {
-    return this.breakdownService.getStats();
-  }
-
-  getContextBreakdown(
-    req: ContextBreakdownRequest = {},
-    nowMs = Date.now(),
-  ): SidecarContextBreakdownResponse {
+  getStats(): SidecarCacheStats { return { ...this.stats }; }
+  getBreakdownStats(): ContextBreakdownCacheStats { return this.breakdownService.getStats(); }
+  getHygieneStats(): SessionHygieneCacheStats { return this.hygieneService.getStats(); }
+  getContextBreakdown(req: ContextBreakdownRequest = {}, nowMs = Date.now()): SidecarContextBreakdownResponse {
     return this.breakdownService.getContextBreakdown(req, nowMs);
+  }
+  getSessionHygiene(req: SessionHygieneRequest = {}, nowMs = Date.now()): SidecarSessionHygieneResponse {
+    return this.hygieneService.getSessionHygiene(req, nowMs);
   }
 
   private getHints(forceRefresh = false): Map<string, SummaryHint> {

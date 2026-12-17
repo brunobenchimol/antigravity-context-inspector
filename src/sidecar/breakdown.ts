@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { analyzeSession } from "../core/analyzer.ts";
+import { analyzeSession, type SessionAnalysis } from "../core/analyzer.ts";
 import {
   analyzeContextBreakdown,
   selectLatestSnapshotBlob,
@@ -17,6 +17,56 @@ import {
 } from "../storage/node-sqlite.ts";
 
 export const MAX_BREAKDOWN_CACHE_ENTRIES = 10;
+
+export interface DecodedSessionWithBreakdown {
+  analysis: SessionAnalysis;
+  toolSteps: ToolStepRecord[];
+  breakdown: ContextBreakdown;
+}
+
+/**
+ * Decodes `gen_metadata`, `steps`, `SessionAnalysis`, and `ContextBreakdown` in one pass
+ * from a single WAL snapshot read (without decoding `gN` twice).
+ */
+export function decodeSessionWithBreakdown(
+  conversationId: string,
+  raw: LiveConversationRaw,
+  fileMtimeMs: number,
+  title?: string,
+): DecodedSessionWithBreakdown {
+  const genTurns = raw.genRows.map((r) => parseGenMetadata(r.idx, r.data));
+  const toolSteps: ToolStepRecord[] = [];
+  const steps: ContextStepRef[] = [];
+  for (const r of raw.stepRows) {
+    const toolStep = parseToolStep(r.idx, r.step_type, r.status, r.has_error === 1, r.step_payload);
+    if (toolStep) toolSteps.push(toolStep);
+    steps.push({ stepIdx: r.idx, stepType: r.step_type, toolStep });
+  }
+
+  const analysis = analyzeSession(
+    {
+      conversationId,
+      title: title || conversationId.slice(0, 8),
+      lastModifiedTime: new Date(fileMtimeMs).toISOString(),
+    },
+    genTurns,
+    toolSteps,
+  );
+
+  const chosen = selectLatestSnapshotBlob(raw.genRows);
+  const chosenTurn = chosen
+    ? genTurns.find((g) => g.genIdx === chosen.idx)
+    : genTurns[genTurns.length - 1];
+  const breakdown = analyzeContextBreakdown({
+    analysis,
+    lastGenBlob: chosen?.data ?? raw.lastGenBlob,
+    steps,
+    genIdx: chosen?.idx ?? chosenTurn?.genIdx ?? null,
+    contextLimitTokens: chosenTurn?.contextLimitTokens,
+  });
+
+  return { analysis, toolSteps, breakdown };
+}
 
 export interface ContextBreakdownRequest {
   conversationId?: string;
@@ -165,36 +215,11 @@ export class ContextBreakdownService {
       return buildErrorResponse("No generation metadata recorded yet", nowMs, effectiveSignature);
     }
 
-    const genTurns = raw.genRows.map((r) => parseGenMetadata(r.idx, r.data));
-    const toolSteps: ToolStepRecord[] = [];
-    const steps: ContextStepRef[] = [];
-    for (const r of raw.stepRows) {
-      const toolStep = parseToolStep(r.idx, r.step_type, r.status, r.has_error === 1, r.step_payload);
-      if (toolStep) toolSteps.push(toolStep);
-      steps.push({ stepIdx: r.idx, stepType: r.step_type, toolStep });
-    }
-
-    const analysis = analyzeSession(
-      {
-        conversationId,
-        title: conversationId.slice(0, 8),
-        lastModifiedTime: new Date(Math.max(sig.fileMtimeMs, raw.fileMtimeMs)).toISOString(),
-      },
-      genTurns,
-      toolSteps,
+    const { breakdown, analysis } = decodeSessionWithBreakdown(
+      conversationId,
+      raw,
+      Math.max(sig.fileMtimeMs, raw.fileMtimeMs),
     );
-
-    const chosen = selectLatestSnapshotBlob(raw.genRows);
-    const chosenTurn = chosen
-      ? genTurns.find((g) => g.genIdx === chosen.idx)
-      : genTurns[genTurns.length - 1];
-    const breakdown = analyzeContextBreakdown({
-      analysis,
-      lastGenBlob: chosen?.data ?? raw.lastGenBlob,
-      steps,
-      genIdx: chosen?.idx ?? chosenTurn?.genIdx ?? null,
-      contextLimitTokens: chosenTurn?.contextLimitTokens,
-    });
 
     const response: SidecarContextBreakdownResponse = {
       breakdown,
