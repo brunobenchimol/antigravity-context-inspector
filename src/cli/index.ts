@@ -7,6 +7,7 @@ import {
   type ContextStepRef,
 } from "../core/context-breakdown.ts";
 import { parseGenMetadata } from "../core/gen-metadata.ts";
+import { buildSessionHygiene } from "../core/session-hygiene.ts";
 import { parseToolStep, type ToolStepRecord } from "../core/steps.ts";
 import { analyzeTtlCurve } from "../core/ttl-curve.ts";
 import { loadConversationRaw, loadSessionSummaries } from "../storage/bun-sqlite.ts";
@@ -20,7 +21,8 @@ import {
   formatRoutingComparisonMd,
   formatTtlCurveMd,
 } from "./formatters.ts";
-import { executeMineReport, formatMineReportMd } from "./mine-formatter.ts";
+import { formatSessionHygieneMd } from "./hygiene-formatter.ts";
+import { executeMineReport, formatMineHelp, formatMineReportMd } from "./mine-formatter.ts";
 import { parseWatchArgs, runWatchCommand } from "./watch.ts";
 
 interface CliFlags {
@@ -36,6 +38,9 @@ interface CliFlags {
   days?: number;
   baselineT0?: number;
   domainPath?: string;
+  sessions: string[];
+  mine: boolean;
+  help: boolean;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -53,11 +58,24 @@ function parseArgs(argv: string[]): { cmd: string; positional: string[]; flags: 
     includeSubagents: false,
     minTurns: 5,
     hasExplicitLast: false,
+    sessions: [],
+    mine: false,
+    help: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === "--workspace" && argv[i + 1]) {
+    if (arg === "--help" || arg === "-h") {
+      flags.help = true;
+    } else if (arg === "--mine") {
+      flags.mine = true;
+    } else if ((arg === "--sessions" || arg.startsWith("--sessions=")) && (arg.includes("=") || argv[i + 1])) {
+      const raw = arg.startsWith("--sessions=") ? arg.slice("--sessions=".length) : argv[++i]!;
+      for (const part of raw.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed && !flags.sessions.includes(trimmed)) flags.sessions.push(trimmed);
+      }
+    } else if (arg === "--workspace" && argv[i + 1]) {
       flags.workspace = argv[++i]!;
     } else if (arg === "--model" && argv[i + 1]) {
       flags.model = argv[++i]!;
@@ -102,7 +120,12 @@ function filterSessions(sessions: SessionSummary[], flags: CliFlags): SessionSum
 function buildSessionAnalysis(
   summary: SessionSummary,
   raw: NonNullable<ReturnType<typeof loadConversationRaw>>,
-): { analysis: SessionAnalysis; genTurns: ReturnType<typeof parseGenMetadata>[]; steps: ContextStepRef[] } {
+): {
+  analysis: SessionAnalysis;
+  genTurns: ReturnType<typeof parseGenMetadata>[];
+  toolSteps: ToolStepRecord[];
+  steps: ContextStepRef[];
+} {
   const genTurns = raw.genRows.map((r) => parseGenMetadata(r.idx, r.data));
   const toolSteps: ToolStepRecord[] = [];
   const steps: ContextStepRef[] = [];
@@ -122,7 +145,7 @@ function buildSessionAnalysis(
     genTurns,
     toolSteps,
   );
-  return { analysis, genTurns, steps };
+  return { analysis, genTurns, toolSteps, steps };
 }
 
 function runSessionAnalysis(
@@ -137,11 +160,11 @@ function runSessionAnalysis(
 function runSessionAnalysisWithBreakdown(
   conversationsDir: string,
   summary: SessionSummary,
-): { analysis: SessionAnalysis; breakdown: ContextBreakdown } | null {
+): { analysis: SessionAnalysis; toolSteps: ToolStepRecord[]; breakdown: ContextBreakdown } | null {
   const raw = loadConversationRaw(conversationsDir, summary.conversationId, { includeLastGenBlob: true });
   if (!raw || raw.genRows.length === 0) return null;
 
-  const { analysis, genTurns, steps } = buildSessionAnalysis(summary, raw);
+  const { analysis, genTurns, toolSteps, steps } = buildSessionAnalysis(summary, raw);
   const chosen = selectLatestSnapshotBlob(raw.genRows);
   const chosenTurn = chosen ? genTurns.find((g) => g.genIdx === chosen.idx) : genTurns[genTurns.length - 1];
   const breakdown = analyzeContextBreakdown({
@@ -151,7 +174,7 @@ function runSessionAnalysisWithBreakdown(
     genIdx: chosen?.idx ?? chosenTurn?.genIdx ?? null,
     contextLimitTokens: chosenTurn?.contextLimitTokens,
   });
-  return { analysis, breakdown };
+  return { analysis, toolSteps, breakdown };
 }
 
 function resolveTargetSummary(sessions: SessionSummary[], query: string): SessionSummary {
@@ -228,20 +251,24 @@ function analyzeMatchedSessions(
 async function main(): Promise<void> {
   const rawArgv = process.argv.slice(2);
   const { cmd, positional, flags } = parseArgs(rawArgv);
-  if (cmd === "help" || cmd === "--help" || cmd === "-h") {
+  if (cmd === "mine" && flags.help) {
+    console.log(formatMineHelp());
+    return;
+  }
+  if (cmd === "help" || cmd === "--help" || cmd === "-h" || (flags.help && cmd === "help")) {
     console.log(`Uso: agy-ctx <comando> [opções]
 
 Comandos:
   workspaces                                      Lista workspaces e quantidade de sessões
   sessions [--workspace <filtro>] [--last 10]     Lista sessões filtradas com resumo de tokens
-  inspect <conversation_id|prefixo>               Curva detalhada, Pareto e composição da janela
+  inspect <conversation_id|prefixo> [--mine]      Curva detalhada, Pareto, janela e higiene (--mine)
   context [conversation_id|prefixo]               Composição da janela de contexto ativa (/context)
   report [--workspace <filtro>] [--last 10]       Relatório consolidado de baseline
   models [--workspace <filtro>] [--min-turns 5]   Comparativo Orchestrator vs. Modelo Fixo
   ttl-curve [--model <texto>] [--workspace <filtro>] [--limit <n>]
                                                   Curva empírica de TTL do Prompt Cache
-  mine [--workspace <all|nome>] [--min-turns 5] [--days <N>] [--baseline-t0 <N>] [--domain-path <substr>]
-                                                  Mineração empírica de padrões de uso
+  mine [--sessions <id1,id2>] [--workspace <all|nome>] [--min-turns 5] [--days <N>] [--baseline-t0 <N>] [--domain-path <substr>]
+                                                  Mineração empírica de padrões de uso (use mine --help)
   watch [--interval 10] [--limit 5] [--workspace <filtro>] [--sessions <id1,id2>] [--once]
                                                   Radar ao vivo multi-sessão no terminal
 
@@ -350,11 +377,30 @@ Opções:
       console.error(`Sessão não encontrada ou sem gen_metadata: ${query}`);
       process.exit(1);
     }
-    console.log(
-      flags.format === "json"
-        ? JSON.stringify({ ...result.analysis, contextBreakdown: result.breakdown }, null, 2)
-        : formatSessionInspectMd(result.analysis, result.breakdown),
-    );
+    const sessionHygiene = flags.mine
+      ? buildSessionHygiene(result.analysis, result.toolSteps, result.breakdown, {
+          workspaceUris: summary.workspaceUris,
+          baselineT0: flags.baselineT0,
+          domainPath: flags.domainPath,
+        })
+      : undefined;
+
+    if (flags.format === "json") {
+      console.log(
+        JSON.stringify(
+          {
+            ...result.analysis,
+            contextBreakdown: result.breakdown,
+            ...(sessionHygiene ? { sessionHygiene } : {}),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const baseMd = formatSessionInspectMd(result.analysis, result.breakdown);
+      console.log(sessionHygiene ? `${baseMd}\n\n${formatSessionHygieneMd(sessionHygiene)}` : baseMd);
+    }
     return;
   }
 
@@ -383,6 +429,7 @@ Opções:
         baselineT0: flags.baselineT0,
         domainPath: flags.domainPath,
         includeSubagents: flags.includeSubagents,
+        sessions: flags.sessions,
         format: flags.format,
       },
       scanSessionsResilient,

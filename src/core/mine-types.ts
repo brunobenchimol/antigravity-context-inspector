@@ -1,5 +1,6 @@
 import type { SessionSummary } from "../storage/driver.ts";
 import type { SessionAnalysis } from "./analyzer.ts";
+import type { ContextBreakdown } from "./context-breakdown.ts";
 import type { PrimaryProfile } from "./mine-normalize.ts";
 import type { ToolStepRecord } from "./steps.ts";
 
@@ -7,6 +8,7 @@ export interface MineSessionInput {
   summary: SessionSummary;
   analysis: SessionAnalysis;
   toolSteps: ToolStepRecord[];
+  contextBreakdown?: ContextBreakdown;
 }
 
 export interface MineOptions {
@@ -16,14 +18,19 @@ export interface MineOptions {
   baselineT0Override?: number;
   domainPath?: string;
   includeSubagents?: boolean;
+  sessionIds?: string[];
   nowMs?: number;
-  baselineCandidates?: MineSessionInput[];
   externalCounts?: {
     subagentsIgnored?: number;
     skippedErrors?: number;
     skippedEmpty?: number;
   };
   elapsedMs?: number;
+}
+
+export interface MineFilteredSessionRef {
+  conversationId: string;
+  title: string;
 }
 
 export interface MineHeaderSummary {
@@ -38,6 +45,7 @@ export interface MineHeaderSummary {
   baselineT0: number;
   baselineOrigin: string;
   elapsedMs: number;
+  filteredSessions: MineFilteredSessionRef[];
 }
 
 export interface IdleTaxMatrixRow {
@@ -101,15 +109,37 @@ export interface EarlyReadFileRow {
   aucTotalT1T3: number;
 }
 
+export interface SessionScoreRow {
+  conversationId: string;
+  title: string;
+  workspaceKey: string;
+  workspaceLabel: string;
+  profile: PrimaryProfile;
+  turns: number;
+  t0Fresh: number;
+  currentContextTokens: number;
+  uniqueReadsCount: number;
+  uniqueReadsTokens: number;
+  uniqueShareOfContext: number;
+  duplicateReadsCount: number;
+  duplicateReadsTokens: number;
+  duplicateShareOfContext: number;
+  topDuplicatePath: string | null;
+  topDuplicateReads: number;
+  topDuplicateTokens: number;
+}
+
 export interface MineReport {
   header: MineHeaderSummary;
   idleTaxMatrix: IdleTaxMatrixRow[];
   topCommands: CommandStatRow[];
   topCommandChains: CommandChainRow[];
+  chainMinSessionsThreshold: number;
   coEditedPairs: CoEditedPairRow[];
   coEditMinSessionsThreshold: number;
   earlyProbeByWorkspace: EarlyWorkspaceProbeRow[];
   topEarlyReads: EarlyReadFileRow[];
+  sessionScores: SessionScoreRow[];
 }
 
 export interface MineAccumulators {

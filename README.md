@@ -80,6 +80,7 @@ bun run dev report --workspace <project>
 
 # Autópsia detalhada turno a turno + composição da janela de contexto de uma sessão
 bun run dev inspect <conversation_id>
+bun run dev inspect <conversation_id> --mine   # anexa seção Higiene & Mineração da Sessão
 
 # Composição detalhada da janela de contexto ativa (estilo /context; sem ID usa a sessão mais recente)
 bun run dev context [conversation_id]
@@ -93,9 +94,10 @@ bun run dev models --workspace <project>
 bun run dev ttl-curve
 bun run dev ttl-curve --model hydrogen --workspace <project> --limit 50
 
-# Mineração empírica de padrões de uso (ociosidade de prefixo/MCP, comandos, co-edições e Passo 0)
-bun run dev mine
+# Mineração empírica de padrões de uso (ociosidade de prefixo/MCP, comandos, co-edições, Passo 0 e Tabela 5)
+bun run dev mine --help
 bun run dev mine --workspace <project> --min-turns 5 --days 30 --domain-path /cases/
+bun run dev mine --sessions <id1,id2>
 
 # Radar ao vivo multi-sessão no terminal (baixo I/O com cache por assinatura .db/-wal)
 bun run dev watch

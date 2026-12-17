@@ -1,5 +1,5 @@
 import type { SessionSummary } from "../storage/driver.ts";
-import type { SessionAnalysis } from "./analyzer.ts";
+import { analyzeContextBreakdown } from "./context-breakdown.ts";
 import {
   assignWorkspaceDisplayLabels,
   buildWorkspaceDescriptor,
@@ -22,53 +22,20 @@ import type {
   MineOptions,
   MineReport,
   MineSessionInput,
+  SessionScoreRow,
 } from "./mine-types.ts";
+import {
+  buildStepAttributionMap,
+  computeIdleSplit,
+  DEFAULT_BASELINE_T0,
+  extractReadBreakdownSummary,
+} from "./mine-attribution.ts";
 
 export * from "./mine-types.ts";
+export { DEFAULT_BASELINE_T0 };
 
-interface StepAttribution {
-  turnIndex: number | null;
-  deltaTokens: number;
-  auc: number;
-}
-
-function buildStepAttributionMap(analysis: SessionAnalysis): Map<number, StepAttribution> {
-  const map = new Map<number, StepAttribution>();
-  const turns = analysis.turns;
-
-  const nextCompactionIdx: number[] = new Array(turns.length).fill(turns.length);
-  let lastCompaction = turns.length;
-  for (let i = turns.length - 1; i >= 0; i--) {
-    nextCompactionIdx[i] = lastCompaction;
-    if (turns[i]!.event === "COMPACTION") {
-      lastCompaction = i;
-    }
-  }
-
-  for (let i = 1; i < turns.length; i++) {
-    const t = turns[i]!;
-    if (t.precedingTools.length === 0) continue;
-
-    const canAttribute = t.event !== "COMPACTION" && t.deltaInputTokens > 0;
-    const remainingTurns = Math.max(1, (nextCompactionIdx[i] ?? turns.length) - i);
-    const totalWeight = canAttribute
-      ? t.precedingTools.reduce((acc, s) => acc + Math.max(1, s.resultBytes + s.argsBytes), 0)
-      : 0;
-
-    for (const s of t.precedingTools) {
-      let deltaTokens = 0;
-      let auc = 0;
-      if (canAttribute && totalWeight > 0) {
-        const weight = Math.max(1, s.resultBytes + s.argsBytes);
-        deltaTokens = Math.round((t.deltaInputTokens * weight) / totalWeight);
-        auc = deltaTokens * remainingTurns;
-      }
-      map.set(s.stepIdx, { turnIndex: i, deltaTokens, auc });
-    }
-  }
-
-  return map;
-}
+const MIN_NO_WS_BASELINE_SAMPLES = 3;
+const MIN_BASELINE_T0_SAMPLE = 10_000;
 
 function medianInt(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -76,43 +43,6 @@ function medianInt(values: number[]): number {
   if (n === 0) return 0;
   const mid = Math.floor(n / 2);
   return n % 2 === 1 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2);
-}
-
-function percentile10Int(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  if (sorted.length === 0) return 0;
-  const idx = Math.max(0, Math.floor(0.1 * (sorted.length - 1)));
-  return sorted[idx]!;
-}
-
-function computeIdleSplit(
-  analysis: SessionAnalysis,
-  baselineT0: number,
-  mcpCalls: number,
-): { idleFreshEst: number; idleCacheEst: number } {
-  if (mcpCalls > 0) return { idleFreshEst: 0, idleCacheEst: 0 };
-  const idleT0 = Math.max(0, analysis.turn0FreshInput - baselineT0);
-  if (idleT0 === 0 || analysis.turns.length === 0) return { idleFreshEst: 0, idleCacheEst: 0 };
-
-  let freshTurns = 1; // Turn 0 is always fresh input
-  let cacheTurns = 0;
-  for (let i = 1; i < analysis.turns.length; i++) {
-    const t = analysis.turns[i]!;
-    const isFreshRehydration =
-      t.event === "CACHE_BUST" ||
-      t.event === "CACHE_BUST_TTL" ||
-      t.isColdStartSwitch ||
-      (t.cacheReadTokens === 0 && t.freshInputTokens > 0);
-    if (isFreshRehydration) {
-      freshTurns += 1;
-    } else {
-      cacheTurns += 1;
-    }
-  }
-  return {
-    idleFreshEst: idleT0 * freshTurns,
-    idleCacheEst: idleT0 * cacheTurns,
-  };
 }
 
 function matchesWorkspaceFilter(summary: SessionSummary, filter: string): boolean {
@@ -127,37 +57,46 @@ function matchesWorkspaceFilter(summary: SessionSummary, filter: string): boolea
   );
 }
 
+function matchesSessionFilter(conversationId: string, queries: readonly string[]): boolean {
+  const idLower = conversationId.toLowerCase();
+  return queries.some((q) => {
+    const qLower = q.trim().toLowerCase();
+    return qLower.length > 0 && (idLower === qLower || idLower.startsWith(qLower));
+  });
+}
+
 function resolveBaselineT0(
   valid: MineSessionInput[],
-  allCandidates: MineSessionInput[],
-  minTurns: number,
   override?: number,
 ): { value: number; origin: string } {
   if (typeof override === "number" && Number.isFinite(override) && override > 0) {
     return { value: Math.round(override), origin: "flag (--baseline-t0)" };
   }
 
-  const noWsPool = allCandidates.filter(
+  const noWsPool = valid.filter(
     (item) =>
       !item.summary.parentConversationId &&
       item.summary.workspaceUris.length === 0 &&
-      item.analysis.turnCount >= minTurns &&
-      item.analysis.turn0FreshInput > 0,
+      item.analysis.turn0FreshInput >= MIN_BASELINE_T0_SAMPLE,
   );
-  if (noWsPool.length > 0) {
+  if (noWsPool.length >= MIN_NO_WS_BASELINE_SAMPLES) {
     const med = medianInt(noWsPool.map((item) => item.analysis.turn0FreshInput));
     return { value: med, origin: `mediana NO_WORKSPACE (N=${noWsPool.length})` };
   }
 
-  const validT0 = valid
-    .map((item) => item.analysis.turn0FreshInput)
-    .filter((v) => v > 0);
-  const p10 = percentile10Int(validT0);
-  return { value: p10, origin: `P10 sessões válidas (N=${validT0.length})` };
+  return { value: DEFAULT_BASELINE_T0, origin: "default (19_822)" };
 }
 
 function createAccumulators(): MineAccumulators {
-  return { matrix: new Map(), cmd: new Map(), chain: new Map(), wsSessionCounts: new Map(), pair: new Map(), earlyWs: new Map(), earlyFile: new Map() };
+  return {
+    matrix: new Map(),
+    cmd: new Map(),
+    chain: new Map(),
+    wsSessionCounts: new Map(),
+    pair: new Map(),
+    earlyWs: new Map(),
+    earlyFile: new Map(),
+  };
 }
 
 function recordChain(acc: MineAccumulators["chain"], convId: string, kind: "bigram" | "trigram", chain: string): void {
@@ -194,36 +133,40 @@ function recordChainsAndPairs(
 }
 
 export function minePatterns(inputs: MineSessionInput[], options: MineOptions = {}): MineReport {
-  const minTurns = Math.max(1, options.minTurns ?? 5);
+  const sessionQueries = (options.sessionIds ?? []).map((s) => s.trim()).filter(Boolean);
+  const hasSessionFilter = sessionQueries.length > 0;
+  const effectiveMinTurns = hasSessionFilter ? 1 : Math.max(1, options.minTurns ?? 5);
   const includeSubagents = options.includeSubagents ?? false;
   const workspaceFilter = options.workspaceFilter ?? "all";
   const nowMs = options.nowMs ?? Date.now();
   const cutoffMs =
-    typeof options.days === "number" && options.days > 0 ? nowMs - options.days * 86_400_000 : null;
+    !hasSessionFilter && typeof options.days === "number" && options.days > 0
+      ? nowMs - options.days * 86_400_000
+      : null;
 
   let internalSubagentsIgnored = 0;
   let discardedLowTurns = 0;
   const valid: MineSessionInput[] = [];
 
   for (const item of inputs) {
-    if (!includeSubagents && item.summary.parentConversationId) {
-      internalSubagentsIgnored += 1;
-      continue;
-    }
+    if (hasSessionFilter && !matchesSessionFilter(item.summary.conversationId, sessionQueries)) continue;
     if (!matchesWorkspaceFilter(item.summary, workspaceFilter)) continue;
     if (cutoffMs !== null && item.summary.lastModifiedTime) {
       const ts = Date.parse(item.summary.lastModifiedTime);
       if (Number.isFinite(ts) && ts < cutoffMs) continue;
     }
-    if (item.analysis.turnCount < minTurns) {
+    if (!includeSubagents && item.summary.parentConversationId) {
+      internalSubagentsIgnored += 1;
+      continue;
+    }
+    if (item.analysis.turnCount < effectiveMinTurns) {
       discardedLowTurns += 1;
       continue;
     }
     valid.push(item);
   }
 
-  const baselinePool = options.baselineCandidates ? [...inputs, ...options.baselineCandidates] : inputs;
-  const baseline = resolveBaselineT0(valid, baselinePool, minTurns, options.baselineT0Override);
+  const baseline = resolveBaselineT0(valid, options.baselineT0Override);
   const descriptors = valid.map((item) => buildWorkspaceDescriptor(item.summary.workspaceUris));
   const wsLabels = assignWorkspaceDisplayLabels(descriptors);
   const validTimes = valid
@@ -232,10 +175,12 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
     .sort((a, b) => Date.parse(a) - Date.parse(b));
 
   const acc = createAccumulators();
+  const sessionScores: SessionScoreRow[] = [];
   let validTurnsTotal = 0;
 
   for (let idx = 0; idx < valid.length; idx++) {
-    const { summary, analysis, toolSteps } = valid[idx]!;
+    const item = valid[idx]!;
+    const { summary, analysis, toolSteps } = item;
     const desc = descriptors[idx]!;
     const wsLabel = wsLabels.get(desc.key) ?? desc.baseLabel;
     const wsRoots = summary.workspaceUris;
@@ -248,16 +193,8 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
     const idleSplit = computeIdleSplit(analysis, baseline.value, classified.mcpCalls);
     const matrixKey = `${desc.key}\0${classified.profile}`;
     const mEntry = acc.matrix.get(matrixKey) ?? {
-      workspaceKey: desc.key,
-      workspaceLabel: wsLabel,
-      profile: classified.profile,
-      sessions: 0,
-      turns: 0,
-      sumT0: 0,
-      mcpZeroSessions: 0,
-      busts: 0,
-      idleFreshEst: 0,
-      idleCacheEst: 0,
+      workspaceKey: desc.key, workspaceLabel: wsLabel, profile: classified.profile,
+      sessions: 0, turns: 0, sumT0: 0, mcpZeroSessions: 0, busts: 0, idleFreshEst: 0, idleCacheEst: 0,
     };
     mEntry.sessions += 1;
     mEntry.turns += analysis.turnCount;
@@ -284,14 +221,8 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
     }
 
     const ewEntry = acc.earlyWs.get(desc.key) ?? {
-      workspaceKey: desc.key,
-      workspaceLabel: wsLabel,
-      sessions: 0,
-      withSubagentSessions: 0,
-      implicitProbeSessions: 0,
-      subagentCalls: 0,
-      subagentDeltaSum: 0,
-      earlyReadAuc: 0,
+      workspaceKey: desc.key, workspaceLabel: wsLabel, sessions: 0, withSubagentSessions: 0,
+      implicitProbeSessions: 0, subagentCalls: 0, subagentDeltaSum: 0, earlyReadAuc: 0,
     };
     ewEntry.sessions += 1;
     if (classified.subagentCalls > 0) ewEntry.withSubagentSessions += 1;
@@ -305,11 +236,7 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
         const normCmd = normalizeCommandLine(rawCmd, wsRoots);
         const isErr = s.isError ?? (s.hasError || s.status === 4 || s.status === 7);
         const cEntry = acc.cmd.get(normCmd) ?? {
-          sessions: new Set<string>(),
-          calls: 0,
-          errors: 0,
-          deltaTokensTotal: 0,
-          aucTotal: 0,
+          sessions: new Set<string>(), calls: 0, errors: 0, deltaTokensTotal: 0, aucTotal: 0,
         };
         cEntry.sessions.add(summary.conversationId);
         cEntry.calls += 1;
@@ -346,13 +273,8 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
           const rel = toWorkspaceRelativePath(rawPath, wsRoots);
           const efKey = `${desc.key}\0${rel}`;
           const efEntry = acc.earlyFile.get(efKey) ?? {
-            workspaceKey: desc.key,
-            workspaceLabel: wsLabel,
-            filePath: rel,
-            sessions: new Set<string>(),
-            readsT1T3: 0,
-            deltaSum: 0,
-            aucTotalT1T3: 0,
+            workspaceKey: desc.key, workspaceLabel: wsLabel, filePath: rel,
+            sessions: new Set<string>(), readsT1T3: 0, deltaSum: 0, aucTotalT1T3: 0,
           };
           efEntry.sessions.add(summary.conversationId);
           efEntry.readsT1T3 += 1;
@@ -366,6 +288,35 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
     if (classified.subagentCalls === 0 && earlyReadsBeforeWrite >= 5) ewEntry.implicitProbeSessions += 1;
     acc.earlyWs.set(desc.key, ewEntry);
     recordChainsAndPairs(acc, summary.conversationId, desc.key, wsLabel, analysis.turnCount, collapsedCmds, editedCounts);
+
+    const breakdown =
+      item.contextBreakdown ??
+      analyzeContextBreakdown({
+        analysis,
+        lastGenBlob: null,
+        steps: sortedSteps.map((st) => ({ stepIdx: st.stepIdx, stepType: st.stepType, toolStep: st })),
+      });
+    const readSummary = extractReadBreakdownSummary(breakdown);
+    const topDup = readSummary.topDuplicateFiles[0];
+    sessionScores.push({
+      conversationId: summary.conversationId,
+      title: summary.title,
+      workspaceKey: desc.key,
+      workspaceLabel: wsLabel,
+      profile: classified.profile,
+      turns: analysis.turnCount,
+      t0Fresh: analysis.turn0FreshInput,
+      currentContextTokens: readSummary.currentContextTokens,
+      uniqueReadsCount: readSummary.uniqueReadsCount,
+      uniqueReadsTokens: readSummary.uniqueReadsTokens,
+      uniqueShareOfContext: readSummary.uniqueShareOfContext,
+      duplicateReadsCount: readSummary.duplicateReadsCount,
+      duplicateReadsTokens: readSummary.duplicateReadsTokens,
+      duplicateShareOfContext: readSummary.duplicateShareOfContext,
+      topDuplicatePath: topDup ? toWorkspaceRelativePath(topDup.path, wsRoots) : null,
+      topDuplicateReads: topDup?.reads ?? 0,
+      topDuplicateTokens: topDup?.duplicateTokens ?? 0,
+    });
   }
 
   const idleTaxMatrix: IdleTaxMatrixRow[] = [...acc.matrix.values()]
@@ -386,8 +337,10 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
     .sort((a, b) => b.aucTotal - a.aucTotal || b.calls - a.calls)
     .slice(0, 20);
 
+  const chainMinSessionsThreshold = hasSessionFilter ? 1 : 3;
+  const chainMinOccurrences = hasSessionFilter ? 2 : 3;
   const topCommandChains: CommandChainRow[] = [...acc.chain.values()]
-    .filter((v) => v.sessions.size >= 3)
+    .filter((v) => v.sessions.size >= chainMinSessionsThreshold && v.occurrences >= chainMinOccurrences)
     .map((v) => ({ chain: v.chain, kind: v.kind, sessions: v.sessions.size, occurrences: v.occurrences }))
     .sort((a, b) => b.sessions - a.sessions || b.occurrences - a.occurrences)
     .slice(0, 10);
@@ -395,19 +348,13 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
   const allPairs: CoEditedPairRow[] = [...acc.pair.values()].map((p) => {
     const wsTotal = acc.wsSessionCounts.get(p.workspaceKey) ?? p.sessions;
     return {
-      workspaceKey: p.workspaceKey,
-      workspaceLabel: p.workspaceLabel,
-      fileA: p.fileA,
-      fileB: p.fileB,
-      sessions: p.sessions,
-      workspaceSessions: wsTotal,
-      pctWorkspace: p.sessions / Math.max(1, wsTotal),
-      calls: p.calls,
-      avgTurns: Math.round((p.sumTurns / Math.max(1, p.sessions)) * 10) / 10,
+      workspaceKey: p.workspaceKey, workspaceLabel: p.workspaceLabel, fileA: p.fileA, fileB: p.fileB,
+      sessions: p.sessions, workspaceSessions: wsTotal, pctWorkspace: p.sessions / Math.max(1, wsTotal),
+      calls: p.calls, avgTurns: Math.round((p.sumTurns / Math.max(1, p.sessions)) * 10) / 10,
     };
   });
 
-  const coEditMinSessionsThreshold = allPairs.some((p) => p.sessions >= 3) ? 3 : 2;
+  const coEditMinSessionsThreshold = hasSessionFilter ? 1 : allPairs.some((p) => p.sessions >= 3) ? 3 : 2;
   const coEditedPairs = allPairs
     .filter((p) => p.sessions >= coEditMinSessionsThreshold)
     .sort((a, b) => b.sessions - a.sessions || b.avgTurns - a.avgTurns || b.calls - a.calls)
@@ -415,11 +362,8 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
 
   const earlyProbeByWorkspace: EarlyWorkspaceProbeRow[] = [...acc.earlyWs.values()]
     .map((w) => ({
-      workspaceKey: w.workspaceKey,
-      workspaceLabel: w.workspaceLabel,
-      sessions: w.sessions,
-      withSubagentSessions: w.withSubagentSessions,
-      implicitProbeSessions: w.implicitProbeSessions,
+      workspaceKey: w.workspaceKey, workspaceLabel: w.workspaceLabel, sessions: w.sessions,
+      withSubagentSessions: w.withSubagentSessions, implicitProbeSessions: w.implicitProbeSessions,
       subagentAvgDelta: w.subagentCalls > 0 ? Math.round(w.subagentDeltaSum / w.subagentCalls) : 0,
       earlyReadAuc: w.earlyReadAuc,
     }))
@@ -427,16 +371,20 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
 
   const topEarlyReads: EarlyReadFileRow[] = [...acc.earlyFile.values()]
     .map((f) => ({
-      workspaceKey: f.workspaceKey,
-      workspaceLabel: f.workspaceLabel,
-      filePath: f.filePath,
-      sessions: f.sessions.size,
-      readsT1T3: f.readsT1T3,
+      workspaceKey: f.workspaceKey, workspaceLabel: f.workspaceLabel, filePath: f.filePath,
+      sessions: f.sessions.size, readsT1T3: f.readsT1T3,
       avgDeltaTokens: Math.round(f.deltaSum / Math.max(1, f.readsT1T3)),
       aucTotalT1T3: f.aucTotalT1T3,
     }))
     .sort((a, b) => b.aucTotalT1T3 - a.aucTotalT1T3 || b.readsT1T3 - a.readsT1T3)
     .slice(0, 15);
+
+  sessionScores.sort(
+    (a, b) =>
+      b.duplicateReadsTokens - a.duplicateReadsTokens ||
+      b.currentContextTokens - a.currentContextTokens ||
+      a.conversationId.localeCompare(b.conversationId),
+  );
 
   return {
     header: {
@@ -451,13 +399,19 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
       baselineT0: baseline.value,
       baselineOrigin: baseline.origin,
       elapsedMs: options.elapsedMs ?? 0,
+      filteredSessions: valid.map((v) => ({
+        conversationId: v.summary.conversationId,
+        title: v.summary.title,
+      })),
     },
     idleTaxMatrix,
     topCommands,
     topCommandChains,
+    chainMinSessionsThreshold,
     coEditedPairs,
     coEditMinSessionsThreshold,
     earlyProbeByWorkspace,
     topEarlyReads,
+    sessionScores,
   };
 }

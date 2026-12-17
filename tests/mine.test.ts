@@ -151,7 +151,30 @@ describe("mine-normalize", () => {
     ).toBe("git status");
 
     expect(normalizeCommandLine(`pwsh -c "bun run typecheck"`, ws)).toBe("bun run typecheck");
-    expect(normalizeCommandLine(`cmd /c "bun -e console.log(1)"`, ws)).toBe("bun -e <inline>");
+    expect(normalizeCommandLine(`cmd /c "bun -e console.log(1)"`, ws)).toBe("bun:inline_script");
+
+    // Multi-line blocks, here-strings, heredocs, and inline JS/TS/Python without raw leaks
+    expect(
+      normalizeCommandLine(
+        `wsl bash -lc 'bun -e "\nconst html = \\"<div>hi</div>\\";\nfor (let i = 0; i < 3; i++) {\n  console.log(html.indexOf(\\"div\\"), i);\n}\n"'`,
+        ws,
+      ),
+    ).toBe("bun:inline_script");
+    expect(
+      normalizeCommandLine(`bun - <<'EOF'\nimport fs from "node:fs";\nawait Bun.sleep(1);\nEOF`, ws),
+    ).toBe("bun:inline_script");
+    expect(normalizeCommandLine(`node -e "const a = 1;\nconsole.log(a);"`, ws)).toBe("node:inline_script");
+    expect(normalizeCommandLine(`python3 -c "import sys\nprint(sys.version)"`, ws)).toBe("py:inline_script");
+    expect(
+      normalizeCommandLine(
+        `powershell -NoProfile -Command "@'\nline 1\nline 2\n'@\nSelect-String -Path a.txt -Pattern b"`,
+        ws,
+      ),
+    ).toBe("ps:inline_script");
+    expect(normalizeCommandLine(`html.indexOf("abc");`, ws)).toBe("bun:inline_script");
+    expect(normalizeCommandLine(`i);`, ws)).toBe("bun:inline_script");
+    expect(normalizeCommandLine(`rg -n "console.log(" src/`, ws)).toBe("rg console.log(");
+    expect(normalizeCommandLine(`bun build --out-dir dist src/index.ts`, ws)).toBe("bun build");
 
     expect(
       normalizeCommandLine(
@@ -286,19 +309,23 @@ describe("minePatterns core", () => {
     const ws = ["C:/Repo/Alpha"];
     const wsAltCase = ["c:\\repo\\alpha"];
 
-    // Baseline NO_WORKSPACE session (5 turns, T0 = 10_000)
-    const noWs = makeSession(
-      "no-ws-1",
-      [],
-      [
-        makeTurn(0, 10_000, 0, [1]),
-        makeTurn(1, 1_000, 10_000, [2]),
-        makeTurn(2, 1_000, 11_000, [3]),
-        makeTurn(3, 1_000, 12_000, [4]),
-        makeTurn(4, 1_000, 13_000, [5]),
-      ],
-      [makeTool(1, "read_file", { targetPath: "/tmp/a.txt", genIdxRef: 0 })],
-    );
+    // 3 Baseline NO_WORKSPACE sessions (5 turns, T0 >= 10_000 -> median = 10_000)
+    const makeNoWs = (id: string, t0: number) =>
+      makeSession(
+        id,
+        [],
+        [
+          makeTurn(0, t0, 0, [1]),
+          makeTurn(1, 1_000, t0, [2]),
+          makeTurn(2, 1_000, t0 + 1_000, [3]),
+          makeTurn(3, 1_000, t0 + 2_000, [4]),
+          makeTurn(4, 1_000, t0 + 3_000, [5]),
+        ],
+        [makeTool(1, "read_file", { targetPath: "/tmp/a.txt", genIdxRef: 0 })],
+      );
+    const noWs1 = makeNoWs("no-ws-1", 10_000);
+    const noWs2 = makeNoWs("no-ws-2", 10_000);
+    const noWs3 = makeNoWs("no-ws-3", 12_000);
 
     // Subagent session (must be excluded by default)
     const subSession = makeSession(
@@ -390,15 +417,16 @@ describe("minePatterns core", () => {
     const s2 = buildRootSession("root-2", true, true);
     const s3 = buildRootSession("root-3", false, false);
 
-    const report = minePatterns([noWs, subSession, shortSession, s1, s2, s3], {
+    const report = minePatterns([noWs1, noWs2, noWs3, subSession, shortSession, s1, s2, s3], {
       minTurns: 5,
     });
 
-    expect(report.header.validSessions).toBe(4);
+    expect(report.header.validSessions).toBe(6);
     expect(report.header.discardedLowTurns).toBe(1);
     expect(report.header.subagentsIgnored).toBe(1);
     expect(report.header.baselineT0).toBe(10_000);
     expect(report.header.baselineOrigin).toContain("NO_WORKSPACE");
+    expect(report.header.filteredSessions.length).toBe(6);
 
     // Exact closure in Table 1
     const sumSessions = report.idleTaxMatrix.reduce((a, r) => a + r.sessions, 0);
@@ -446,5 +474,7 @@ describe("minePatterns core", () => {
     expect(md).toContain("Subtabela 2B — Cadeias Repetitivas de Comandos");
     expect(md).toContain("Tabela 3 — Top 15 Pares de Arquivos Co-Editados");
     expect(md).toContain("Tabela 4 — Raio-X de Passo 0 & Subagentes");
+    expect(md).toContain("Tabela 5 — Placar por Sessão");
+    expect(md).toContain("Sessões filtradas");
   });
 });
