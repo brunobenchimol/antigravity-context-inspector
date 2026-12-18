@@ -96,3 +96,25 @@ Sondagem realizada sobre `conversation_summaries.db` e os arquivos `.db` da sess
 * `bun run dev inspect <id> --subagents` (alias `--tree`, combinável com `--mine` e `--format json`): carrega apenas pai + filhos diretos via snapshot WAL (incluindo filhos de 0 ou 1 turno) e anexa `Árvore de Subagentes & Rollup` (ou `subagentTree` no JSON).
 * `bun run dev mine --sessions <id1,...> --with-subagents`: expande cada raiz informada para incluir filhos diretos, mantém agregados coerentes, identifica filhos na Tabela 5 e renderiza `Árvore de Subagentes & Rollup` (ou `subagentTrees` no JSON).
 * Atualizar `formatMineHelp()` e `README.md`.
+
+---
+
+## 7. Etapa 2 — Integração Visual no Sidecar (`POST /api/subagent-tree`)
+
+1. **Paridade Node SQLite (`src/storage/node-sqlite.ts`, `src/storage/driver.ts`):**
+   * `loadSummaryHintsNode` expõe `parentConversationId`, `agentName`, `lastModifiedTime` e `stepCount` via snapshot WAL.
+   * `loadChildSessionSummariesNode(dataDirOrDbPath, parentId)` lista filhos diretos via snapshot WAL isolado.
+   * `loadConversationLiveNode` expõe `stepWindowStats` (`extractStepWindowStats` sobre todos os `steps`, incluindo `step_type = 17` e timestamps `meta.f1`/`meta.f8`).
+2. **Estado e Filtragem de Raiz (`src/sidecar/state.ts`, `src/sidecar/cache.ts`):**
+   * `recentSessions` (dropdown `<select>`) e `activeSessions` listam estritamente sessões raiz (`!parentConversationId`), expondo `subagentCount` por raiz calculado apenas via `conversation_summaries.db` (zero leitura de `.db` dos filhos durante o polling de 5s).
+   * `SidecarStateResponse` expõe `primaryModel`, `parentConversationId`, `agentName`, `rootConversationId`, `rootSubagentCount` e `rootSignature`.
+   * Ao focar `<childId>`, o backend analisa normalmente o subagente para `Live`, `Turns & AUC`, `Context Breakdown` e `Session Hygiene`, mantendo `recentSessions` apenas com raízes e `rootConversationId` apontando para o pai.
+3. **Endpoint sob demanda (`src/sidecar/subagents.ts`, `src/sidecar/main.ts`):**
+   * `POST /api/subagent-tree` recebe `{ parentConversationId, forceRefresh? }`, mantém cache LRU de 10 raízes indexado por assinatura WAL combinada (`parentSignature + summariesSignature + childrenSignatures`) e retorna `{ tree, signature, computedAtMs }`.
+   * Nunca executa no startup, `/api/state` nem `/api/ttl-curve`.
+4. **UI Ancorada (`src/sidecar/index.html`, `src/sidecar/subagents-ui.js`, `src/sidecar/client.js`):**
+   * Posicionada logo abaixo do `<select>` e da linha `Workspace: · <primaryModel>`, visível em `Live` e `Turns & AUC` e oculta em `TTL Curve`.
+   * `<select>` exibe sufixo compacto `· N sub` e permanece marcado em `rootConversationId` mesmo quando um subagente está em foco.
+   * Pill accordion `▸ Subagents (N)` fechado por padrão; quando um subagente está em foco, exibe ao lado o badge `↳ <shortId> [agentName]` e botão `← Parent`.
+   * Ao expandir, exibe barra de Rollup (`Parent Peak`, `Max Child Peak`, `Combined Fresh / Cache`, `MCP / Writes / Err` + `Refresh`) e lista clicável cronológica (`ID`, `Parent` / `[agentName]`, modelo abreviado com tooltip completo, `turns`, `peak`, `duration`, tags `ERR`/`MCP`/`W`).
+   * Trocar a raiz no `<select>` limpa o foco de subagente e colapsa `Subagents (N)`; mudanças detectadas enquanto aberto exibem `Updates available · Refresh` sem recálculo automático.

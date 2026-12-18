@@ -2,10 +2,36 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, 
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseWorkspaceUris, type RawGenRow, type RawStepRow, type ReadOnlyDb } from "./driver.ts";
+import {
+  extractStepWindowStats,
+  parseToolStep,
+  type StepRowEnvelopeInput,
+  type StepWindowStats,
+} from "../core/steps.ts";
+import {
+  buildSummarySelectExpr,
+  detectSummaryColumns,
+  loadParentLinksMap,
+  parseSummaryWorkspaces,
+  toChildSessionSummary,
+  type RawGenRow,
+  type RawStepRow,
+  type RawSummaryRow,
+  type ReadOnlyDb,
+  type SessionSummary,
+  type SummaryHint,
+} from "./driver.ts";
 import { statDbSignature, type DbFileSignature } from "./wal-signature.ts";
 
-export { statDbSignature as statDbSignatureNode, type DbFileSignature, type RawGenRow, type RawStepRow };
+export {
+  statDbSignature as statDbSignatureNode,
+  type DbFileSignature,
+  type RawGenRow,
+  type RawStepRow,
+  type SessionSummary,
+  type StepWindowStats,
+  type SummaryHint,
+};
 
 interface NodeDatabaseSync {
   prepare(sql: string): {
@@ -110,10 +136,35 @@ export interface LiveConversationRaw {
   fileMtimeMs: number;
   signature: string;
   lastGenBlob?: Uint8Array;
+  stepWindowStats?: StepWindowStats;
 }
 
 export interface LoadConversationLiveOptions {
   includeLastGenBlob?: boolean;
+}
+
+function computeStepWindowStatsSafe(stepRows: readonly RawStepRow[]): StepWindowStats {
+  const envelopes: StepRowEnvelopeInput[] = [];
+  for (const r of stepRows) {
+    let toolStep = null;
+    try {
+      toolStep = parseToolStep(r.idx, r.step_type, r.status, r.has_error === 1, r.step_payload);
+    } catch {
+      // Ignore malformed synthetic payloads in window stats
+    }
+    envelopes.push({
+      stepType: r.step_type,
+      status: r.status,
+      hasError: r.has_error === 1,
+      payload: r.step_payload,
+      toolStep,
+    });
+  }
+  try {
+    return extractStepWindowStats(envelopes);
+  } catch {
+    return { startedAtMs: null, endedAtMs: null, stepErrorCount: 0 };
+  }
 }
 
 /**
@@ -165,6 +216,7 @@ export function loadConversationLiveNode(
       stepRows,
       fileMtimeMs: Math.max(sig.fileMtimeMs, snapMtimeMs),
       signature: sig.signature,
+      stepWindowStats: computeStepWindowStatsSafe(stepRows),
       ...(lastGenBlob !== undefined ? { lastGenBlob } : {}),
     };
   } catch {
@@ -219,24 +271,6 @@ export function loadLastGenBlobNode(
   }
 }
 
-export interface SummaryHint {
-  conversationId: string;
-  title: string;
-  workspaces: string[];
-}
-
-function parseSummaryWorkspaces(ws: unknown): string[] {
-  if (typeof ws !== "string") return [];
-  const trimmed = ws.trim();
-  if (!trimmed) return [];
-  if (trimmed.startsWith("[")) return parseWorkspaceUris(trimmed);
-  return trimmed
-    .split(/[,\n]/)
-    .map((w) => w.trim())
-    .filter(Boolean)
-    .flatMap((w) => parseWorkspaceUris(w));
-}
-
 /**
  * Leitura defensiva de metadados em conversation_summaries.db via snapshot WAL.
  * Não falha caso o schema interno do resumo mude entre versões do Antigravity.
@@ -258,28 +292,29 @@ export function loadSummaryHintsNode(
     copyWalSnapshot(summariesDbPath, dstDb);
     db = openNodeSqliteReadOnly(dstDb);
 
+    const parentMap = loadParentLinksMap(db);
     const tables = db.all<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
     );
     for (const { name } of tables) {
-      const cols = db.all<{ name: string }>(`PRAGMA table_info("${name}")`).map((c) => c.name);
-      const idCol = cols.find((c) => c === "conversation_id" || c === "id");
-      const titleCol = cols.find((c) => c === "title" || c === "summary");
-      const wsCol = cols.find(
-        (c) => c === "workspace_uris" || c === "workspace" || c === "workspace_uri" || c === "workspaces",
-      );
-      if (!idCol || !titleCol) continue;
-
-      const sql = wsCol
-        ? `SELECT "${idCol}" AS id, "${titleCol}" AS title, "${wsCol}" AS ws FROM "${name}"`
-        : `SELECT "${idCol}" AS id, "${titleCol}" AS title FROM "${name}"`;
-      const rows = db.all<{ id: unknown; title: unknown; ws?: unknown }>(sql);
+      const colMap = detectSummaryColumns(db, name);
+      if (!colMap) continue;
+      const rows = db.all<RawSummaryRow>(`SELECT ${buildSummarySelectExpr(colMap)} FROM "${name}"`);
       for (const r of rows) {
-        if (typeof r.id !== "string" || typeof r.title !== "string") continue;
+        if (typeof r.id !== "string") continue;
+        const parentConversationId =
+          (typeof r.parentId === "string" ? r.parentId : "") || parentMap.get(r.id) || "";
+        const agentName = typeof r.agentName === "string" && r.agentName ? r.agentName : undefined;
+        const lastModifiedTime = typeof r.mtime === "string" && r.mtime ? r.mtime : undefined;
+        const stepCount = typeof r.stepCount === "number" ? r.stepCount : undefined;
         map.set(r.id, {
           conversationId: r.id,
-          title: r.title,
+          title: typeof r.title === "string" ? r.title : "",
           workspaces: parseSummaryWorkspaces(r.ws),
+          parentConversationId,
+          ...(agentName ? { agentName } : {}),
+          ...(lastModifiedTime ? { lastModifiedTime } : {}),
+          ...(stepCount !== undefined ? { stepCount } : {}),
         });
       }
       if (map.size > 0) break;
@@ -297,4 +332,86 @@ export function loadSummaryHintsNode(
     }
   }
   return map;
+}
+
+/**
+ * Lista todos os filhos diretos (`parent_conversation_id === parentId`) a partir de
+ * `conversation_summaries.db` via snapshot WAL read-only, sem varrer os `.db` individuais.
+ */
+export function loadChildSessionSummariesNode(
+  summariesDbPathOrDataDir: string,
+  parentId: string,
+  snapDir = resolveSidecarSnapDir(),
+): SessionSummary[] {
+  const query = parentId.trim();
+  if (!query) return [];
+  const summariesDbPath = summariesDbPathOrDataDir.endsWith(".db")
+    ? summariesDbPathOrDataDir
+    : join(summariesDbPathOrDataDir, "conversation_summaries.db");
+  if (!existsSync(summariesDbPath)) return [];
+
+  let childSnapDir: string | null = null;
+  let db: ReadOnlyDb | null = null;
+  try {
+    mkdirSync(snapDir, { recursive: true });
+    childSnapDir = mkdtempSync(join(snapDir, "children-"));
+    const dstDb = join(childSnapDir, "conversation_summaries.db");
+    copyWalSnapshot(summariesDbPath, dstDb);
+    db = openNodeSqliteReadOnly(dstDb);
+
+    const colMap = detectSummaryColumns(db, "conversation_summaries");
+    if (!colMap) return [];
+    const selectExpr = buildSummarySelectExpr(colMap);
+
+    const parentRow = db.get<{ id: string }>(
+      `SELECT "${colMap.idCol}" AS id FROM conversation_summaries WHERE "${colMap.idCol}" = ? OR "${colMap.idCol}" LIKE ? LIMIT 1`,
+      [query, `${query}%`],
+    );
+    const fullParentId = parentRow?.id ?? query;
+
+    const byId = new Map<string, SessionSummary>();
+    const addRow = (r: RawSummaryRow) => {
+      const s = toChildSessionSummary(r, fullParentId);
+      if (s && !byId.has(s.conversationId)) byId.set(s.conversationId, s);
+    };
+
+    if (colMap.parentCol) {
+      const orderClause = colMap.mtimeCol ? ` ORDER BY "${colMap.mtimeCol}" ASC` : "";
+      const directRows = db.all<RawSummaryRow>(
+        `SELECT ${selectExpr} FROM conversation_summaries WHERE "${colMap.parentCol}" = ?${orderClause}`,
+        [fullParentId],
+      );
+      for (const r of directRows) addRow(r);
+    }
+
+    try {
+      const linkRows = db.all<{ conversation_id: string }>(
+        "SELECT conversation_id FROM conversation_parents WHERE parent_id = ?",
+        [fullParentId],
+      );
+      for (const link of linkRows) {
+        if (byId.has(link.conversation_id)) continue;
+        const row = db.get<RawSummaryRow>(
+          `SELECT ${selectExpr} FROM conversation_summaries WHERE "${colMap.idCol}" = ? LIMIT 1`,
+          [link.conversation_id],
+        );
+        if (row) addRow(row);
+      }
+    } catch {
+      // Tabela opcional em versões mais antigas
+    }
+
+    return [...byId.values()];
+  } catch {
+    return [];
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close error on broken snapshot
+    }
+    if (childSnapDir) {
+      rmSync(childSnapDir, { recursive: true, force: true });
+    }
+  }
 }

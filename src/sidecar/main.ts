@@ -8,10 +8,12 @@ import { SidecarService, type StateRequest } from "./cache.ts";
 import type { SessionHygieneRequest, SidecarSessionHygieneResponse } from "./hygiene.ts";
 import {
   DEFAULT_CONTEXT_LIMIT,
+  buildEmptyStateResponse,
   type SidecarStateResponse,
   type SidecarTtlCurveResponse,
   type TtlCurveRequest,
 } from "./state.ts";
+import type { SidecarSubagentTreeResponse, SubagentTreeRequest } from "./subagents.ts";
 
 const dataDir = resolveAntigravityDataDir();
 const conversationsDir = join(dataDir, "conversations");
@@ -49,6 +51,7 @@ app.page("/", () => {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   const breakdownJs = readFileSync(new URL("./breakdown-ui.js", import.meta.url), "utf8");
   const hygieneJs = readFileSync(new URL("./hygiene-ui.js", import.meta.url), "utf8");
+  const subagentsJs = readFileSync(new URL("./subagents-ui.js", import.meta.url), "utf8");
   const clientJs = readFileSync(new URL("./client.js", import.meta.url), "utf8");
   const versionLabel = sidecarVersion ? `v${sidecarVersion} ·` : "";
   return html
@@ -59,6 +62,7 @@ app.page("/", () => {
       () => `<script>\nwindow.__DEFAULT_CONTEXT_LIMIT__ = ${DEFAULT_CONTEXT_LIMIT};\n${breakdownJs}\n</script>`,
     )
     .replace('<script src="/hygiene-ui.js"></script>', () => `<script>\n${hygieneJs}\n</script>`)
+    .replace('<script src="/subagents-ui.js"></script>', () => `<script>\n${subagentsJs}\n</script>`)
     .replace('<script src="/client.js"></script>', () => `<script>\n${clientJs}\n</script>`);
 });
 
@@ -67,6 +71,9 @@ app.page("/breakdown-ui.js", () =>
 );
 app.page("/hygiene-ui.js", () =>
   readFileSync(new URL("./hygiene-ui.js", import.meta.url), "utf8"),
+);
+app.page("/subagents-ui.js", () =>
+  readFileSync(new URL("./subagents-ui.js", import.meta.url), "utf8"),
 );
 app.page("/client.js", () => readFileSync(new URL("./client.js", import.meta.url), "utf8"));
 
@@ -81,19 +88,7 @@ app.api<StateRequest, SidecarStateResponse>("/api/state", (data) => {
     return service.getState(req);
   } catch (err) {
     console.error("[agy-ctx-sidecar] /api/state error:", err);
-    return {
-      session: null,
-      workspaceRoot: null,
-      contextLimit: DEFAULT_CONTEXT_LIMIT,
-      currentContextTokens: 0,
-      zone: "SAUDAVEL",
-      lastActivityMs: 0,
-      ttlRemainingMs: 0,
-      workspaceMatched: false,
-      recentSessions: [],
-      activeSessions: [],
-      updatedAtMs: Date.now(),
-    };
+    return buildEmptyStateResponse([], Date.now());
   }
 });
 
@@ -151,6 +146,25 @@ app.api<SessionHygieneRequest, SidecarSessionHygieneResponse>(
         computedAtMs: Date.now(),
         cached: false,
         error: err instanceof Error ? err.message : "Failed to compute session hygiene",
+      };
+    }
+  },
+);
+
+app.api<SubagentTreeRequest, SidecarSubagentTreeResponse>(
+  "/api/subagent-tree",
+  (data) => {
+    const req = data ?? {};
+    try {
+      return service.getSubagentTree(req);
+    } catch (err) {
+      console.error("[agy-ctx-sidecar] /api/subagent-tree error:", err);
+      return {
+        tree: null,
+        signature: null,
+        computedAtMs: Date.now(),
+        cached: false,
+        error: err instanceof Error ? err.message : "Failed to compute subagent tree",
       };
     }
   },

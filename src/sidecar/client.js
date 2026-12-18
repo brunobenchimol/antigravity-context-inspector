@@ -6,14 +6,8 @@ const fmtK = (n) => {
   return String(v);
 };
 const fmtPct = (r) => (Number(r || 0) * 100).toFixed(1) + "%";
-const esc = (s) =>
-  String(s || "").replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  }[c]));
+const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ESC_MAP[c]);
 const el = (id) => document.getElementById(id);
 
 function cleanPath(raw) {
@@ -101,6 +95,10 @@ el("btnTurnsEvents").addEventListener("click", () => {
   turnsMode = "events";
   render();
 });
+let breakdownUi = null;
+let hygieneUi = null;
+let subagentsUi = null;
+
 const uiHelpers = {
   getFetcher: () => {
     const sc = window.sidecar;
@@ -110,22 +108,26 @@ const uiHelpers = {
   fmtK,
   fmtPct,
   esc,
+  onSelectConversation: (id) => {
+    if (!id) return;
+    pinnedId = id;
+    if (breakdownUi) breakdownUi.collapse();
+    if (hygieneUi) hygieneUi.collapse();
+    pollState();
+  },
 };
-const breakdownUi = window.ContextBreakdownUI || null;
-if (breakdownUi) {
-  breakdownUi.init(uiHelpers);
-  breakdownUi.bind();
-}
-const hygieneUi = window.SessionHygieneUI || null;
-if (hygieneUi) {
-  hygieneUi.init(uiHelpers);
-  hygieneUi.bind();
-}
+breakdownUi = window.ContextBreakdownUI || null;
+if (breakdownUi) { breakdownUi.init(uiHelpers); breakdownUi.bind(); }
+hygieneUi = window.SessionHygieneUI || null;
+if (hygieneUi) { hygieneUi.init(uiHelpers); hygieneUi.bind(); }
+subagentsUi = window.SubagentTreeUI || null;
+if (subagentsUi) { subagentsUi.init(uiHelpers); subagentsUi.bind(); }
 
 el("sessionSelect").addEventListener("change", (e) => {
   pinnedId = e.target.value;
   if (breakdownUi) breakdownUi.collapse();
   if (hygieneUi) hygieneUi.collapse();
+  if (subagentsUi) subagentsUi.collapse();
   pollState();
 });
 el("ttlModelFilter").addEventListener("change", () => fetchTtlCurve(false));
@@ -139,6 +141,7 @@ el("activeBody").addEventListener("click", (e) => {
   el("sessionSelect").value = pinnedId;
   if (breakdownUi) breakdownUi.collapse();
   if (hygieneUi) hygieneUi.collapse();
+  if (subagentsUi) subagentsUi.collapse();
   pollState();
 });
 
@@ -195,12 +198,19 @@ function updateTtlClock() {
   }
 }
 
-function syncSelector(recent, activeSession) {
+function syncSelector(recent, state) {
   const sel = el("sessionSelect");
-  const current = pinnedId || sel.value;
+  const activeSession = state && state.session;
+  const rootId = (state && state.rootConversationId) || "";
+  const isChildFocus = Boolean(state && state.parentConversationId);
+  const current = isChildFocus ? rootId : (pinnedId || sel.value);
+  const rootItem = (recent || []).find((r) => r.conversationId === rootId);
+  const rootTitle = rootItem ? rootItem.title : (activeSession ? activeSession.title : "");
+  const rootSubCount = Number((state && state.rootSubagentCount) || 0);
+  const subSuffix = rootSubCount > 0 ? ` · ${rootSubCount} sub` : "";
   const currentLabel =
-    activeSession && !pinnedId
-      ? `Current Conversation — ${activeSession.conversationId.slice(0, 8)} (${activeSession.title})`
+    rootId && !pinnedId
+      ? `Current Conversation — ${rootId.slice(0, 8)}${rootTitle ? ` (${rootTitle})` : ""}${subSuffix}`
       : "Current Conversation";
   sel.innerHTML = "";
   const first = document.createElement("option");
@@ -211,14 +221,15 @@ function syncSelector(recent, activeSession) {
   for (const item of recent || []) {
     const opt = document.createElement("option");
     opt.value = item.conversationId;
-    opt.textContent = `${item.conversationId.slice(0, 8)} — ${item.title}`;
+    const itemSub = item.subagentCount > 0 ? ` · ${item.subagentCount} sub` : "";
+    opt.textContent = `${item.conversationId.slice(0, 8)} — ${item.title}${itemSub}`;
     if (item.conversationId === current) hasCurrent = true;
     sel.appendChild(opt);
   }
   if (current && !hasCurrent) {
     const extra = document.createElement("option");
     extra.value = current;
-    extra.textContent = `${current.slice(0, 8)} — ${activeSession?.title || "Pinned"}`;
+    extra.textContent = `${current.slice(0, 8)} — ${!isChildFocus && activeSession ? activeSession.title : "Parent"}${subSuffix}`;
     sel.appendChild(extra);
   }
   sel.value = current;
@@ -340,13 +351,20 @@ function render() {
   const s = lastState && lastState.session;
   el("sessionRow").classList.toggle("hidden", isTtl);
   const wsBar = el("workspaceBar");
-  if (!isTtl && lastState && lastState.workspaceRoot) {
-    wsBar.textContent = `Workspace: ${lastState.workspaceRoot}`;
-    wsBar.title = lastState.workspaceRoot;
+  const wsRoot = !isTtl && lastState ? lastState.workspaceRoot : null;
+  const primaryModel = !isTtl && lastState ? lastState.primaryModel : null;
+  if (wsRoot || primaryModel) {
+    wsBar.textContent = wsRoot && primaryModel
+      ? `Workspace: ${wsRoot} · ${primaryModel}`
+      : wsRoot ? `Workspace: ${wsRoot}` : `Model: ${primaryModel}`;
+    wsBar.title = wsRoot && primaryModel
+      ? `Workspace: ${wsRoot} | Primary Model: ${primaryModel}`
+      : wsRoot || primaryModel;
     wsBar.classList.remove("hidden");
   } else {
     wsBar.classList.add("hidden");
   }
+  if (subagentsUi) subagentsUi.onState(lastState, activeTab);
   el("emptyBox").classList.toggle("hidden", isTtl || !!s);
   el("viewLive").classList.toggle("hidden", isTtl || !s || activeTab !== "live");
   el("viewTurns").classList.toggle("hidden", isTtl || !s || activeTab !== "turns");
@@ -461,7 +479,7 @@ async function pollState() {
       }),
     });
     lastState = await res.json();
-    syncSelector(lastState.recentSessions, lastState.session);
+    syncSelector(lastState.recentSessions, lastState);
     el("statusDot").textContent = new Date().toLocaleTimeString();
     render();
   } catch {

@@ -13,6 +13,7 @@ import { analyzeTtlCurve } from "../core/ttl-curve.ts";
 import {
   listAllConversationsNode,
   listRecentConversationsNode,
+  loadChildSessionSummariesNode,
   loadConversationLiveNode,
   loadSummaryHintsNode,
   statDbSignatureNode,
@@ -20,6 +21,7 @@ import {
   type LiveConversationRaw,
   type LoadConversationLiveOptions,
   type RecentDbEntry,
+  type SessionSummary,
   type SummaryHint,
 } from "../storage/node-sqlite.ts";
 import {
@@ -37,18 +39,26 @@ import {
 import {
   ACTIVE_SESSION_WINDOW_MS,
   MAX_ACTIVE_SESSIONS,
+  buildChildCountsByParent,
+  buildEmptyStateResponse,
   collectTtlCurveFilterOptions,
   filterTtlCurveSessions,
+  findHintByIdOrPrefix,
+  resolveStateCandidates,
   resolveWorkspaceRoot,
-  selectTargetSession,
   type ActiveSessionSummary,
-  type SessionCandidate,
   type SidecarStateResponse,
   type SidecarTtlCurveResponse,
   type StateRequest,
   type TtlCurveRequest,
   type TtlCurveSessionInput,
 } from "./state.ts";
+import {
+  SubagentTreeService,
+  type SidecarSubagentTreeResponse,
+  type SubagentTreeCacheStats,
+  type SubagentTreeRequest,
+} from "./subagents.ts";
 
 export type { StateRequest };
 
@@ -70,6 +80,11 @@ export interface SidecarServiceDeps {
     options?: LoadConversationLiveOptions,
   ) => LiveConversationRaw | null;
   loadSummaryHints: (summariesDbPath: string, snapDir?: string) => Map<string, SummaryHint>;
+  loadChildSessionSummaries: (
+    summariesDbPathOrDataDir: string,
+    parentId: string,
+    snapDir?: string,
+  ) => SessionSummary[];
 }
 
 interface CachedSummaries {
@@ -88,12 +103,14 @@ interface CachedSidecarSession {
   toolTargets: string[];
   workspaceRoot: string | null;
   hintWorkspacesKey: string;
+  subagentType: string | null;
 }
 
 export class SidecarService {
   private readonly deps: SidecarServiceDeps;
   private readonly breakdownService: ContextBreakdownService;
   private readonly hygieneService: SessionHygieneService;
+  private readonly subagentService: SubagentTreeService;
   private cachedSummaries: CachedSummaries | null = null;
   private readonly sessionCache = new Map<string, CachedSidecarSession>();
   private readonly stats: SidecarCacheStats = {
@@ -115,6 +132,7 @@ export class SidecarService {
       listAllConversations: deps?.listAllConversations ?? listAllConversationsNode,
       loadConversationLive: deps?.loadConversationLive ?? loadConversationLiveNode,
       loadSummaryHints: deps?.loadSummaryHints ?? loadSummaryHintsNode,
+      loadChildSessionSummaries: deps?.loadChildSessionSummaries ?? loadChildSessionSummariesNode,
     };
     this.breakdownService = new ContextBreakdownService(conversationsDir, snapDir, {
       statDbSignature: this.deps.statDbSignature,
@@ -128,16 +146,26 @@ export class SidecarService {
         return hint ? { title: hint.title, workspaceUris: hint.workspaces } : null;
       },
     });
+    this.subagentService = new SubagentTreeService(conversationsDir, summariesDbPath, snapDir, {
+      statDbSignature: this.deps.statDbSignature,
+      loadConversationLive: this.deps.loadConversationLive,
+      loadChildSessionSummaries: this.deps.loadChildSessionSummaries,
+      resolveHint: (idOrPrefix) => findHintByIdOrPrefix(this.getHints(false), idOrPrefix) ?? null,
+    });
   }
 
   getStats(): SidecarCacheStats { return { ...this.stats }; }
   getBreakdownStats(): ContextBreakdownCacheStats { return this.breakdownService.getStats(); }
   getHygieneStats(): SessionHygieneCacheStats { return this.hygieneService.getStats(); }
+  getSubagentStats(): SubagentTreeCacheStats { return this.subagentService.getStats(); }
   getContextBreakdown(req: ContextBreakdownRequest = {}, nowMs = Date.now()): SidecarContextBreakdownResponse {
     return this.breakdownService.getContextBreakdown(req, nowMs);
   }
   getSessionHygiene(req: SessionHygieneRequest = {}, nowMs = Date.now()): SidecarSessionHygieneResponse {
     return this.hygieneService.getSessionHygiene(req, nowMs);
+  }
+  getSubagentTree(req: SubagentTreeRequest = {}, nowMs = Date.now()): SidecarSubagentTreeResponse {
+    return this.subagentService.getSubagentTree(req, nowMs);
   }
 
   private getHints(forceRefresh = false): Map<string, SummaryHint> {
@@ -173,6 +201,7 @@ export class SidecarService {
       toolTargets: [],
       workspaceRoot: null,
       hintWorkspacesKey,
+      subagentType: null,
     };
   }
 
@@ -224,6 +253,8 @@ export class SidecarService {
       const toolTargets = toolSteps.map((st) => st.target);
       const workspaceRoot = resolveWorkspaceRoot(hintWorkspaces, [], toolTargets);
 
+      const subagentType = genTurns.find((g) => g.subagentType)?.subagentType ?? null;
+
       if (genTurns.length === 0) {
         const empty: CachedSidecarSession = {
           conversationId,
@@ -236,6 +267,7 @@ export class SidecarService {
           toolTargets,
           workspaceRoot,
           hintWorkspacesKey,
+          subagentType,
         };
         this.sessionCache.set(conversationId, empty);
         return empty;
@@ -259,6 +291,7 @@ export class SidecarService {
         toolTargets,
         workspaceRoot,
         hintWorkspacesKey,
+        subagentType,
       };
       this.sessionCache.set(conversationId, entry);
       return entry;
@@ -288,7 +321,11 @@ export class SidecarService {
       if (loaded) inspected.set(entry.conversationId, loaded);
     }
 
-    if (chosenLoaded && !inspected.has(chosenLoaded.conversationId)) {
+    if (
+      chosenLoaded &&
+      !inspected.has(chosenLoaded.conversationId) &&
+      !hints.get(chosenLoaded.conversationId)?.parentConversationId
+    ) {
       inspected.set(chosenLoaded.conversationId, chosenLoaded);
     }
 
@@ -326,109 +363,71 @@ export class SidecarService {
 
   getState(req: StateRequest = {}, nowMs = Date.now()): SidecarStateResponse {
     const hints = this.getHints(false);
-    const recentDbs = this.deps.listRecentConversations(this.conversationsDir, 25);
+    const childCounts = buildChildCountsByParent(hints);
+    const recentDbs = this.deps.listRecentConversations(this.conversationsDir, 100);
+    const rootDbs = recentDbs.filter((d) => !hints.get(d.conversationId)?.parentConversationId);
     const dbById = new Map(recentDbs.map((d) => [d.conversationId, d]));
 
-    const candidates: SessionCandidate[] = recentDbs.map((entry) => {
-      const hint = hints.get(entry.conversationId);
-      return {
-        conversationId: entry.conversationId,
-        title: hint?.title || entry.conversationId.slice(0, 8),
-        mtimeMs: entry.mtimeMs,
-        workspaces: hint?.workspaces ?? [],
-      };
-    });
+    const { recentSessions, chosen, workspaceMatched } = resolveStateCandidates(
+      rootDbs,
+      hints,
+      childCounts,
+      req,
+      nowMs,
+    );
 
-    const targetId = req.conversationId || req.activeConversationId;
-    if (
-      targetId &&
-      !candidates.some((c) => c.conversationId === targetId || c.conversationId.startsWith(targetId))
-    ) {
-      const hint = hints.get(targetId);
-      candidates.unshift({
-        conversationId: targetId,
-        title: hint?.title || targetId.slice(0, 8),
-        mtimeMs: nowMs,
-        workspaces: hint?.workspaces ?? [],
-      });
-    }
-
-    const recentSessions = candidates.slice(0, 20).map((c) => ({
-      conversationId: c.conversationId,
-      title: c.title,
-      mtimeMs: c.mtimeMs,
-    }));
-
-    const { chosen, workspaceMatched } = selectTargetSession(candidates, {
-      conversationId: req.conversationId,
-      workspaceUris: req.workspaceUris,
-      activeConversationId: req.activeConversationId,
-    });
-
-    if (!chosen) {
-      return {
-        session: null,
-        workspaceRoot: null,
-        contextLimit: DEFAULT_CONTEXT_LIMIT,
-        currentContextTokens: 0,
-        zone: "SAUDAVEL",
-        lastActivityMs: 0,
-        ttlRemainingMs: 0,
-        workspaceMatched: false,
-        recentSessions,
-        activeSessions: [],
-        updatedAtMs: nowMs,
-      };
-    }
+    if (!chosen) return buildEmptyStateResponse(recentSessions, nowMs);
 
     const recentEntry = dbById.get(chosen.conversationId);
     const knownSig = recentEntry
       ? { signature: recentEntry.signature, fileMtimeMs: recentEntry.mtimeMs }
       : undefined;
     const loaded = this.loadOrReuseSession(chosen.conversationId, hints, knownSig);
-    const activeSessions = this.buildActiveSessions(recentDbs, hints, loaded, nowMs);
+    const activeSessions = this.buildActiveSessions(rootDbs, hints, loaded, nowMs);
 
-    if (!loaded || !loaded.analysis) {
-      const fallbackActivityMs = loaded?.lastActivityMs ?? chosen.mtimeMs;
-      return {
-        session: null,
-        workspaceRoot: resolveWorkspaceRoot(
-          chosen.workspaces,
-          req.workspaceUris ?? [],
-          loaded?.toolTargets ?? [],
-        ),
-        contextLimit: DEFAULT_CONTEXT_LIMIT,
-        currentContextTokens: 0,
-        zone: "SAUDAVEL",
-        lastActivityMs: fallbackActivityMs,
-        ttlRemainingMs: computeTtlRemainingMs(fallbackActivityMs, nowMs),
-        workspaceMatched,
-        recentSessions,
-        activeSessions,
-        updatedAtMs: nowMs,
-      };
-    }
+    const chosenHint = hints.get(chosen.conversationId);
+    const parentConversationId = chosenHint?.parentConversationId || null;
+    const rootConversationId = parentConversationId || chosen.conversationId;
+    const rootSubagentCount = childCounts.get(rootConversationId) ?? 0;
+    const agentName =
+      chosenHint?.agentName || (parentConversationId ? loaded?.subagentType ?? null : null) || null;
+    const rootSignature =
+      rootConversationId === chosen.conversationId
+        ? (loaded?.signature ?? knownSig?.signature ?? null)
+        : (dbById.get(rootConversationId)?.signature ??
+          this.deps.statDbSignature(join(this.conversationsDir, `${rootConversationId}.db`))?.signature ??
+          null);
 
-    const metrics = computeLiveSessionMetrics({
-      analysis: loaded.analysis,
-      contextLimit: loaded.contextLimit,
-      lastActivityMs: loaded.lastActivityMs,
-      nowMs,
-    });
+    const analysis = loaded?.analysis ?? null;
+    const fallbackActivityMs = loaded?.lastActivityMs ?? chosen.mtimeMs;
+    const metrics = analysis
+      ? computeLiveSessionMetrics({
+          analysis,
+          contextLimit: loaded!.contextLimit,
+          lastActivityMs: fallbackActivityMs,
+          nowMs,
+        })
+      : null;
 
     return {
-      session: loaded.analysis,
+      session: analysis,
       workspaceRoot: resolveWorkspaceRoot(
         chosen.workspaces,
         req.workspaceUris ?? [],
-        loaded.toolTargets,
+        loaded?.toolTargets ?? [],
       ),
-      contextLimit: metrics.contextLimit,
-      currentContextTokens: metrics.currentContextTokens,
-      zone: metrics.zone,
-      lastActivityMs: metrics.lastActivityMs,
-      ttlRemainingMs: metrics.ttlRemainingMs,
+      contextLimit: metrics?.contextLimit ?? DEFAULT_CONTEXT_LIMIT,
+      currentContextTokens: metrics?.currentContextTokens ?? 0,
+      zone: metrics?.zone ?? "SAUDAVEL",
+      lastActivityMs: metrics?.lastActivityMs ?? fallbackActivityMs,
+      ttlRemainingMs: metrics?.ttlRemainingMs ?? computeTtlRemainingMs(fallbackActivityMs, nowMs),
       workspaceMatched,
+      primaryModel: analysis && analysis.turnCount > 0 ? analysis.primaryModel : null,
+      parentConversationId,
+      agentName,
+      rootConversationId,
+      rootSubagentCount,
+      rootSignature,
       recentSessions,
       activeSessions,
       updatedAtMs: nowMs,

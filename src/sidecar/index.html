@@ -104,6 +104,27 @@
     .hyg-kv-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
     .hyg-kv { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; border-radius: 6px; background: color-mix(in srgb, var(--ci-fg) 3%, transparent); border: 1px solid var(--ci-border); min-width: 0; }
     .hyg-subhdr { margin-top: 4px; font-size: 10.5px; font-weight: 600; }
+    .sub-bar { display: flex; flex-direction: column; gap: 6px; }
+    .sub-summary-row { list-style: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; cursor: pointer; user-select: none; }
+    .sub-summary-row::-webkit-details-marker { display: none; }
+    .sub-details[open] > .sub-summary-row .bd-chev { transform: rotate(90deg); }
+    .sub-details[open] > .sub-summary-row .bd-summary { background: color-mix(in srgb, var(--ci-accent) 12%, transparent); border-color: color-mix(in srgb, var(--ci-accent) 42%, transparent); }
+    .sub-focus { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+    .sub-badge { text-transform: none; letter-spacing: 0; font-weight: 600; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sub-panel { margin-top: 6px; background: var(--ci-panel); border: 1px solid var(--ci-border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 11px; }
+    .sub-rollup { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--ci-border); }
+    .sub-rollup-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .sub-list { display: flex; flex-direction: column; gap: 3px; }
+    .sub-node { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 4px 6px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
+    .sub-node:hover { background: var(--ci-hover); }
+    .sub-node.selected { background: var(--ci-selected); border-color: color-mix(in srgb, var(--ci-accent) 42%, transparent); }
+    .sub-node-left { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1 1 130px; }
+    .sub-node-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 11px; }
+    .sub-tag { font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px; letter-spacing: 0.02em; }
+    .sub-tag-parent { background: color-mix(in srgb, var(--ci-accent) 16%, transparent); color: var(--ci-accent); }
+    .sub-tag-err { background: color-mix(in srgb, var(--ci-danger) 18%, transparent); color: var(--ci-danger); }
+    .sub-tag-mcp { background: color-mix(in srgb, var(--ci-cat-mcp) 18%, transparent); color: var(--ci-cat-mcp); }
+    .sub-tag-w { background: color-mix(in srgb, var(--ci-ok) 18%, transparent); color: var(--ci-ok); }
     .hidden { display: none; }
   </style>
 </head>
@@ -127,6 +148,28 @@
   </div>
 
   <div id="workspaceBar" class="ws-line mono title-trunc hidden" title=""></div>
+
+  <div id="subagentBar" class="sub-bar hidden">
+    <details id="subagentDetails" class="bd-details bd-card-top sub-details">
+      <summary id="subagentSummary" class="sub-summary-row">
+        <span id="subagentPill" class="bd-summary" title="On-demand subagent tree &amp; rollup. Computed only when expanded.">
+          <span class="bd-chev" aria-hidden="true">▸</span>
+          <span id="subagentSummaryLabel">Subagents (0)</span>
+        </span>
+        <span id="subagentFocusWrap" class="sub-focus hidden">
+          <span id="subagentFocusBadge" class="badge b-neutral mono sub-badge" title=""></span>
+          <button id="subagentParentBtn" type="button" class="bd-btn" title="Return focus to parent root conversation">← Parent</button>
+        </span>
+      </summary>
+      <div class="sub-panel">
+        <div id="subagentNotice" class="bd-notice hidden" style="margin-top:0;">
+          <button id="subagentNoticeBtn" type="button" class="bd-notice-btn" title="New subagent or parent activity detected since last snapshot. Click to recompute.">Updates available · Refresh</button>
+        </div>
+        <div id="subagentBody" class="bd-body" style="margin-top:0;"></div>
+      </div>
+    </details>
+  </div>
+
   <div id="emptyBox" class="card muted">Waiting for active conversation telemetry (gen_metadata)...</div>
 
   <div id="viewLive" class="col hidden">
@@ -297,6 +340,7 @@
 
   <script src="/breakdown-ui.js"></script>
   <script src="/hygiene-ui.js"></script>
+  <script src="/subagents-ui.js"></script>
   <script src="/client.js"></script>
 </body>
 </html>

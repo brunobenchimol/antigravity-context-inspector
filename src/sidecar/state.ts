@@ -1,5 +1,6 @@
 import type { SessionAnalysis } from "../core/analyzer.ts";
 import type { TtlCurveReport } from "../core/ttl-curve.ts";
+import type { RecentDbEntry, SummaryHint } from "../storage/node-sqlite.ts";
 import {
   CACHE_TTL_MS,
   DEFAULT_CONTEXT_LIMIT,
@@ -38,6 +39,14 @@ export interface SessionCandidate {
   title: string;
   mtimeMs: number;
   workspaces: string[];
+  subagentCount?: number;
+}
+
+export interface RecentSessionItem {
+  conversationId: string;
+  title: string;
+  mtimeMs: number;
+  subagentCount: number;
 }
 
 export interface ActiveSessionSummary {
@@ -75,11 +84,13 @@ export interface SidecarStateResponse {
   lastActivityMs: number;
   ttlRemainingMs: number;
   workspaceMatched: boolean;
-  recentSessions: Array<{
-    conversationId: string;
-    title: string;
-    mtimeMs: number;
-  }>;
+  primaryModel: string | null;
+  parentConversationId: string | null;
+  agentName: string | null;
+  rootConversationId: string;
+  rootSubagentCount: number;
+  rootSignature: string | null;
+  recentSessions: RecentSessionItem[];
   activeSessions: ActiveSessionSummary[];
   updatedAtMs: number;
 }
@@ -319,4 +330,135 @@ export function filterTtlCurveSessions(
     .map((item) => item.analysis);
 
   return { workspaceLabel: rawWs, analyses };
+}
+
+export function buildChildCountsByParent(hints: Map<string, SummaryHint>): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const hint of hints.values()) {
+    if (hint.parentConversationId) {
+      counts.set(hint.parentConversationId, (counts.get(hint.parentConversationId) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+export function findHintByIdOrPrefix(
+  hints: Map<string, SummaryHint>,
+  query: string,
+): SummaryHint | undefined {
+  const exact = hints.get(query);
+  if (exact) return exact;
+  for (const hint of hints.values()) {
+    if (hint.conversationId.startsWith(query)) return hint;
+  }
+  return undefined;
+}
+
+export function buildEmptyStateResponse(
+  recentSessions: RecentSessionItem[],
+  nowMs: number,
+): SidecarStateResponse {
+  return {
+    session: null,
+    workspaceRoot: null,
+    contextLimit: DEFAULT_CONTEXT_LIMIT,
+    currentContextTokens: 0,
+    zone: "SAUDAVEL",
+    lastActivityMs: 0,
+    ttlRemainingMs: 0,
+    workspaceMatched: false,
+    primaryModel: null,
+    parentConversationId: null,
+    agentName: null,
+    rootConversationId: "",
+    rootSubagentCount: 0,
+    rootSignature: null,
+    recentSessions,
+    activeSessions: [],
+    updatedAtMs: nowMs,
+  };
+}
+
+export function resolveStateCandidates(
+  rootDbs: RecentDbEntry[],
+  hints: Map<string, SummaryHint>,
+  childCounts: Map<string, number>,
+  req: StateRequest,
+  nowMs: number,
+): {
+  candidates: SessionCandidate[];
+  recentSessions: RecentSessionItem[];
+  chosen: SessionCandidate | null;
+  workspaceMatched: boolean;
+} {
+  const candidates: SessionCandidate[] = rootDbs.map((entry) => {
+    const hint = hints.get(entry.conversationId);
+    return {
+      conversationId: entry.conversationId,
+      title: hint?.title || entry.conversationId.slice(0, 8),
+      mtimeMs: entry.mtimeMs,
+      workspaces: hint?.workspaces ?? [],
+      subagentCount: childCounts.get(entry.conversationId) ?? 0,
+    };
+  });
+
+  const targetId = req.conversationId || req.activeConversationId;
+  const targetHint = targetId ? findHintByIdOrPrefix(hints, targetId) : undefined;
+  const resolvedTargetId = targetHint?.conversationId ?? targetId;
+  const targetParentId = targetHint?.parentConversationId || null;
+
+  if (resolvedTargetId && targetParentId) {
+    if (!candidates.some((c) => c.conversationId === targetParentId)) {
+      const parentHint = hints.get(targetParentId);
+      candidates.unshift({
+        conversationId: targetParentId,
+        title: parentHint?.title || targetParentId.slice(0, 8),
+        mtimeMs: nowMs,
+        workspaces: parentHint?.workspaces ?? [],
+        subagentCount: childCounts.get(targetParentId) ?? 0,
+      });
+    }
+    const recentSessions: RecentSessionItem[] = candidates.slice(0, 20).map((c) => ({
+      conversationId: c.conversationId,
+      title: c.title,
+      mtimeMs: c.mtimeMs,
+      subagentCount: c.subagentCount ?? 0,
+    }));
+    const chosen: SessionCandidate = {
+      conversationId: resolvedTargetId,
+      title: targetHint?.title || targetHint?.agentName || resolvedTargetId.slice(0, 8),
+      mtimeMs: nowMs,
+      workspaces: targetHint?.workspaces ?? [],
+      subagentCount: 0,
+    };
+    return { candidates, recentSessions, chosen, workspaceMatched: false };
+  }
+
+  if (
+    resolvedTargetId &&
+    !candidates.some((c) => c.conversationId === resolvedTargetId || c.conversationId.startsWith(resolvedTargetId))
+  ) {
+    candidates.unshift({
+      conversationId: resolvedTargetId,
+      title: targetHint?.title || resolvedTargetId.slice(0, 8),
+      mtimeMs: nowMs,
+      workspaces: targetHint?.workspaces ?? [],
+      subagentCount: childCounts.get(resolvedTargetId) ?? 0,
+    });
+  }
+
+  const recentSessions: RecentSessionItem[] = candidates.slice(0, 20).map((c) => ({
+    conversationId: c.conversationId,
+    title: c.title,
+    mtimeMs: c.mtimeMs,
+    subagentCount: c.subagentCount ?? 0,
+  }));
+
+  const { chosen, workspaceMatched } = selectTargetSession(candidates, {
+    conversationId: req.conversationId,
+    workspaceUris: req.workspaceUris,
+    activeConversationId: req.activeConversationId,
+  });
+
+  return { candidates, recentSessions, chosen, workspaceMatched };
 }

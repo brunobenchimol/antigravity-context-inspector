@@ -20,6 +20,7 @@ export interface SubagentTreeNode {
   shortId: string;
   title: string;
   role: "parent" | "subagent";
+  agentName: string | null;
   primaryModel: string | null;
   models: string[];
   turns: number;
@@ -144,6 +145,7 @@ function buildNode(input: SubagentTreeNodeInput, role: "parent" | "subagent"): S
     shortId: summary.conversationId.slice(0, 8),
     title: resolveDisplayTitle(input),
     role,
+    agentName: summary.agentName?.trim() || input.subagentType?.trim() || null,
     primaryModel: analysis.turnCount > 0 ? analysis.primaryModel : null,
     models: analysis.turnCount > 0 ? [...analysis.models] : [],
     turns: analysis.turnCount,
