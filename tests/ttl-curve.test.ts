@@ -47,6 +47,8 @@ function makeSession(conversationId: string, turns: TurnAnalysis[]): SessionAnal
     turns,
     toolPareto: [],
     topInjections: [],
+    models: [...new Set(turns.map((t) => t.modelLabel))],
+    primaryModel: turns[0]?.modelLabel ?? null,
     modelsUsed: [...new Set(turns.map((t) => t.modelLabel))],
     isOrchestrator: false,
     modelSwitchCount: 0,

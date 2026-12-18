@@ -30,6 +30,7 @@ import {
   DEFAULT_BASELINE_T0,
   extractReadBreakdownSummary,
 } from "./mine-attribution.ts";
+import { buildSubagentTree, type SubagentTreeReport } from "./subagent-tree.ts";
 
 export * from "./mine-types.ts";
 export { DEFAULT_BASELINE_T0 };
@@ -135,7 +136,8 @@ function recordChainsAndPairs(
 export function minePatterns(inputs: MineSessionInput[], options: MineOptions = {}): MineReport {
   const sessionQueries = (options.sessionIds ?? []).map((s) => s.trim()).filter(Boolean);
   const hasSessionFilter = sessionQueries.length > 0;
-  const effectiveMinTurns = hasSessionFilter ? 1 : Math.max(1, options.minTurns ?? 5);
+  const withSubagents = options.withSubagents ?? false;
+  const effectiveMinTurns = hasSessionFilter ? 0 : Math.max(1, options.minTurns ?? 5);
   const includeSubagents = options.includeSubagents ?? false;
   const workspaceFilter = options.workspaceFilter ?? "all";
   const nowMs = options.nowMs ?? Date.now();
@@ -149,13 +151,20 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
   const valid: MineSessionInput[] = [];
 
   for (const item of inputs) {
-    if (hasSessionFilter && !matchesSessionFilter(item.summary.conversationId, sessionQueries)) continue;
+    if (hasSessionFilter) {
+      const directMatch = matchesSessionFilter(item.summary.conversationId, sessionQueries);
+      const childOfMatch =
+        withSubagents &&
+        Boolean(item.summary.parentConversationId) &&
+        matchesSessionFilter(item.summary.parentConversationId, sessionQueries);
+      if (!directMatch && !childOfMatch) continue;
+    }
     if (!matchesWorkspaceFilter(item.summary, workspaceFilter)) continue;
     if (cutoffMs !== null && item.summary.lastModifiedTime) {
       const ts = Date.parse(item.summary.lastModifiedTime);
       if (Number.isFinite(ts) && ts < cutoffMs) continue;
     }
-    if (!includeSubagents && item.summary.parentConversationId) {
+    if (!includeSubagents && !hasSessionFilter && item.summary.parentConversationId) {
       internalSubagentsIgnored += 1;
       continue;
     }
@@ -298,24 +307,29 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
       });
     const readSummary = extractReadBreakdownSummary(breakdown);
     const topDup = readSummary.topDuplicateFiles[0];
+    const agentTag = item.subagentType ?? summary.agentName;
     sessionScores.push({
       conversationId: summary.conversationId,
       title: summary.title,
+      ...(summary.parentConversationId ? { parentConversationId: summary.parentConversationId } : {}),
+      ...(agentTag ? { agentName: agentTag } : {}),
       workspaceKey: desc.key,
       workspaceLabel: wsLabel,
       profile: classified.profile,
+      primaryModel: analysis.turnCount > 0 ? analysis.primaryModel : null,
+      models: analysis.turnCount > 0 ? [...analysis.models] : [],
       turns: analysis.turnCount,
       t0Fresh: analysis.turn0FreshInput,
-      currentContextTokens: readSummary.currentContextTokens,
-      uniqueReadsCount: readSummary.uniqueReadsCount,
-      uniqueReadsTokens: readSummary.uniqueReadsTokens,
-      uniqueShareOfContext: readSummary.uniqueShareOfContext,
-      duplicateReadsCount: readSummary.duplicateReadsCount,
-      duplicateReadsTokens: readSummary.duplicateReadsTokens,
-      duplicateShareOfContext: readSummary.duplicateShareOfContext,
-      topDuplicatePath: topDup ? toWorkspaceRelativePath(topDup.path, wsRoots) : null,
-      topDuplicateReads: topDup?.reads ?? 0,
-      topDuplicateTokens: topDup?.duplicateTokens ?? 0,
+      currentContextTokens: analysis.turnCount > 0 ? readSummary.currentContextTokens : 0,
+      uniqueReadsCount: analysis.turnCount > 0 ? readSummary.uniqueReadsCount : 0,
+      uniqueReadsTokens: analysis.turnCount > 0 ? readSummary.uniqueReadsTokens : 0,
+      uniqueShareOfContext: analysis.turnCount > 0 ? readSummary.uniqueShareOfContext : 0,
+      duplicateReadsCount: analysis.turnCount > 0 ? readSummary.duplicateReadsCount : 0,
+      duplicateReadsTokens: analysis.turnCount > 0 ? readSummary.duplicateReadsTokens : 0,
+      duplicateShareOfContext: analysis.turnCount > 0 ? readSummary.duplicateShareOfContext : 0,
+      topDuplicatePath: analysis.turnCount > 0 && topDup ? toWorkspaceRelativePath(topDup.path, wsRoots) : null,
+      topDuplicateReads: analysis.turnCount > 0 ? (topDup?.reads ?? 0) : 0,
+      topDuplicateTokens: analysis.turnCount > 0 ? (topDup?.duplicateTokens ?? 0) : 0,
     });
   }
 
@@ -386,6 +400,21 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
       a.conversationId.localeCompare(b.conversationId),
   );
 
+  const subagentTrees: SubagentTreeReport[] = [];
+  if (withSubagents) {
+    const validById = new Map(valid.map((v) => [v.summary.conversationId, v]));
+    const roots = valid.filter((v) => {
+      if (hasSessionFilter) {
+        return matchesSessionFilter(v.summary.conversationId, sessionQueries);
+      }
+      return !v.summary.parentConversationId || !validById.has(v.summary.parentConversationId);
+    });
+    for (const root of roots) {
+      const children = valid.filter((v) => v.summary.parentConversationId === root.summary.conversationId);
+      subagentTrees.push(buildSubagentTree(root, children));
+    }
+  }
+
   return {
     header: {
       validSessions: valid.length,
@@ -399,10 +428,15 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
       baselineT0: baseline.value,
       baselineOrigin: baseline.origin,
       elapsedMs: options.elapsedMs ?? 0,
-      filteredSessions: valid.map((v) => ({
-        conversationId: v.summary.conversationId,
-        title: v.summary.title,
-      })),
+      filteredSessions: valid.map((v) => {
+        const agentName = v.subagentType ?? v.summary.agentName;
+        return {
+          conversationId: v.summary.conversationId,
+          title: v.summary.title,
+          ...(v.summary.parentConversationId ? { parentConversationId: v.summary.parentConversationId } : {}),
+          ...(agentName ? { agentName } : {}),
+        };
+      }),
     },
     idleTaxMatrix,
     topCommands,
@@ -413,5 +447,6 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
     earlyProbeByWorkspace,
     topEarlyReads,
     sessionScores,
+    ...(withSubagents ? { subagentTrees } : {}),
   };
 }

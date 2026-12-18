@@ -216,7 +216,10 @@ describe("mine v2 filters, baseline T0, --sessions & Table 5", () => {
     expect(row.topDuplicateReads).toBe(expectedBreakdown.topDuplicateFiles[0]!.reads);
     expect(row.topDuplicateReads).toBe(2);
     expect(row.topDuplicateTokens).toBe(expectedBreakdown.topDuplicateFiles[0]!.duplicateTokens);
+    expect(row.primaryModel).toBe("Gemini 4 Neon");
     const md = formatMineReportMd(report);
+    expect(md).toContain("| Session | Workspace | Perfil | Modelo | Turnos |");
+    expect(md).toContain("| Gemini 4 Neon |");
     expect(md).toContain("`src/dup.ts` (2x ·");
   });
 

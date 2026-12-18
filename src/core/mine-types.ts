@@ -3,12 +3,17 @@ import type { SessionAnalysis } from "./analyzer.ts";
 import type { ContextBreakdown } from "./context-breakdown.ts";
 import type { PrimaryProfile } from "./mine-normalize.ts";
 import type { ToolStepRecord } from "./steps.ts";
+import type { SubagentTreeReport } from "./subagent-tree.ts";
 
 export interface MineSessionInput {
   summary: SessionSummary;
   analysis: SessionAnalysis;
   toolSteps: ToolStepRecord[];
   contextBreakdown?: ContextBreakdown;
+  startedAtMs?: number | null;
+  endedAtMs?: number | null;
+  stepErrorCount?: number;
+  subagentType?: string | null;
 }
 
 export interface MineOptions {
@@ -18,6 +23,7 @@ export interface MineOptions {
   baselineT0Override?: number;
   domainPath?: string;
   includeSubagents?: boolean;
+  withSubagents?: boolean;
   sessionIds?: string[];
   nowMs?: number;
   externalCounts?: {
@@ -31,6 +37,8 @@ export interface MineOptions {
 export interface MineFilteredSessionRef {
   conversationId: string;
   title: string;
+  parentConversationId?: string;
+  agentName?: string;
 }
 
 export interface MineHeaderSummary {
@@ -112,9 +120,13 @@ export interface EarlyReadFileRow {
 export interface SessionScoreRow {
   conversationId: string;
   title: string;
+  parentConversationId?: string;
+  agentName?: string;
   workspaceKey: string;
   workspaceLabel: string;
   profile: PrimaryProfile;
+  primaryModel: string | null;
+  models: string[];
   turns: number;
   t0Fresh: number;
   currentContextTokens: number;
@@ -140,6 +152,7 @@ export interface MineReport {
   earlyProbeByWorkspace: EarlyWorkspaceProbeRow[];
   topEarlyReads: EarlyReadFileRow[];
   sessionScores: SessionScoreRow[];
+  subagentTrees?: SubagentTreeReport[];
 }
 
 export interface MineAccumulators {

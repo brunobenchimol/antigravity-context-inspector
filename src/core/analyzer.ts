@@ -16,6 +16,7 @@ export type TurnEvent =
 
 export interface TurnAnalysis {
   genIdx: number;
+  modelId?: string | null;
   modelLabel: string;
   freshInputTokens: number;
   cacheReadTokens: number;
@@ -77,6 +78,8 @@ export interface SessionAnalysis {
   turns: TurnAnalysis[];
   toolPareto: ToolParetoItem[];
   topInjections: InjectionHotspot[];
+  models: string[];
+  primaryModel: string | null;
   modelsUsed: string[];
   isOrchestrator: boolean;
   modelSwitchCount: number;
@@ -152,15 +155,18 @@ export function analyzeSession(
   genTurns: GenTurnTelemetry[],
   toolSteps: ToolStepRecord[],
 ): SessionAnalysis {
+  const effectiveGenTurns = genTurns.filter(
+    (t) => !(t.totalInputTokens === 0 && t.totalOutputTokens === 0 && t.stepIndices.length === 0),
+  );
   const stepsByIdx = new Map<number, ToolStepRecord>();
   for (const s of toolSteps) stepsByIdx.set(s.stepIdx, s);
 
   const turns: TurnAnalysis[] = [];
   let prevLastTs: number | null = null;
 
-  for (let i = 0; i < genTurns.length; i++) {
-    const curr = genTurns[i]!;
-    const prev = i > 0 ? genTurns[i - 1]! : null;
+  for (let i = 0; i < effectiveGenTurns.length; i++) {
+    const curr = effectiveGenTurns[i]!;
+    const prev = i > 0 ? effectiveGenTurns[i - 1]! : null;
 
     // Ferramentas que alimentaram o turno atual: executadas no turno anterior ou entre prev e curr
     const precedingTools: ToolStepRecord[] = [];
@@ -197,6 +203,7 @@ export function analyzeSession(
 
     turns.push({
       genIdx: curr.genIdx,
+      modelId: curr.modelId && curr.modelId !== "unknown" ? curr.modelId : null,
       modelLabel: curr.modelLabel,
       freshInputTokens: curr.freshInputTokens,
       cacheReadTokens: curr.cacheReadTokens,
@@ -296,7 +303,7 @@ export function analyzeSession(
     paretoMap.set(s.toolName, entry);
   }
 
-  const first = genTurns[0];
+  const first = effectiveGenTurns[0];
   const turn0FreshInput = first?.freshInputTokens ?? 0;
   const turn0EstimatedContext = first?.estimatedContextTokens ?? 0;
   const totalFreshInput = turns.reduce((a, b) => a + b.freshInputTokens, 0);
@@ -306,11 +313,29 @@ export function analyzeSession(
   const totalThinking = turns.reduce((a, b) => a + b.thinkingTokens, 0);
   const peakInputTokens = turns.reduce((m, t) => Math.max(m, t.totalInputTokens), 0);
   const uniqueModelIds = new Set(
-    genTurns.map((t) => t.modelId).filter((m) => m && m !== "unknown"),
+    effectiveGenTurns.map((t) => t.modelId).filter((m) => m && m !== "unknown"),
   );
-  const modelsUsed = [
-    ...new Set(genTurns.map((t) => t.modelLabel).filter((m) => m && m !== "unknown")),
-  ];
+  const models: string[] = [];
+  const modelCounts = new Map<string, number>();
+  for (const t of effectiveGenTurns) {
+    const label = t.modelLabel;
+    if (!label || label === "unknown") continue;
+    if (!modelCounts.has(label)) models.push(label);
+    modelCounts.set(label, (modelCounts.get(label) ?? 0) + 1);
+  }
+  let primaryModel: string | null = null;
+  let maxModelTurns = 0;
+  for (const m of models) {
+    const c = modelCounts.get(m) ?? 0;
+    if (c > maxModelTurns) {
+      maxModelTurns = c;
+      primaryModel = m;
+    }
+  }
+  if (turns.length > 0 && primaryModel === null && effectiveGenTurns[0]?.modelLabel) {
+    primaryModel = effectiveGenTurns[0].modelLabel;
+  }
+  const modelsUsed = [...models];
   const coldSwitchTurns = turns.filter((t) => t.isColdStartSwitch);
 
   return {
@@ -335,6 +360,8 @@ export function analyzeSession(
     turns,
     toolPareto: [...paretoMap.values()].sort((a, b) => b.quadraticTokenCost - a.quadraticTokenCost),
     topInjections: hotspots.sort((a, b) => b.quadraticTokenCost - a.quadraticTokenCost).slice(0, 15),
+    models,
+    primaryModel,
     modelsUsed,
     isOrchestrator: uniqueModelIds.size > 1,
     modelSwitchCount: turns.filter((t) => t.event === "MODEL_SWITCH").length,

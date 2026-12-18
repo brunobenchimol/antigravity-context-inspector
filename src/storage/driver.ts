@@ -11,6 +11,7 @@ export interface SessionSummary {
   lastModifiedTime: string;
   workspaceUris: string[];
   parentConversationId: string;
+  agentName?: string;
 }
 
 export interface RawGenRow {

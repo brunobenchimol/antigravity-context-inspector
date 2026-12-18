@@ -9,10 +9,12 @@ import {
 import { parseGenMetadata } from "../core/gen-metadata.ts";
 import { buildSessionHygiene } from "../core/session-hygiene.ts";
 import { parseToolStep, type ToolStepRecord } from "../core/steps.ts";
+import { buildSubagentTree } from "../core/subagent-tree.ts";
 import { analyzeTtlCurve } from "../core/ttl-curve.ts";
-import { loadConversationRaw, loadSessionSummaries } from "../storage/bun-sqlite.ts";
+import { loadChildSessionSummaries, loadConversationRaw, loadSessionSummaries } from "../storage/bun-sqlite.ts";
 import { discoverAntigravityPaths, probeAntigravityCandidates } from "../storage/discovery.ts";
 import type { SessionSummary } from "../storage/driver.ts";
+import { formatMainHelp, parseArgs, type CliFlags } from "./args.ts";
 import {
   formatAggregateReportMd,
   formatContextBreakdownMd,
@@ -22,91 +24,9 @@ import {
   formatTtlCurveMd,
 } from "./formatters.ts";
 import { formatSessionHygieneMd } from "./hygiene-formatter.ts";
-import { executeMineReport, formatMineHelp, formatMineReportMd } from "./mine-formatter.ts";
+import { executeMineReport, formatMineHelp, formatMineReportMd, loadMineSessionInput } from "./mine-formatter.ts";
+import { formatSubagentTreeMd } from "./subagent-formatter.ts";
 import { parseWatchArgs, runWatchCommand } from "./watch.ts";
-
-interface CliFlags {
-  workspace: string;
-  model: string;
-  last: number;
-  limit?: number;
-  format: "md" | "json";
-  dataDir?: string;
-  includeSubagents: boolean;
-  minTurns: number;
-  hasExplicitLast: boolean;
-  days?: number;
-  baselineT0?: number;
-  domainPath?: string;
-  sessions: string[];
-  mine: boolean;
-  help: boolean;
-}
-
-function parsePositiveInt(raw: string | undefined, fallback: number): number {
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback;
-}
-
-function parseArgs(argv: string[]): { cmd: string; positional: string[]; flags: CliFlags } {
-  const positional: string[] = [];
-  const flags: CliFlags = {
-    workspace: "",
-    model: "",
-    last: 10,
-    format: "md",
-    includeSubagents: false,
-    minTurns: 5,
-    hasExplicitLast: false,
-    sessions: [],
-    mine: false,
-    help: false,
-  };
-
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    if (arg === "--help" || arg === "-h") {
-      flags.help = true;
-    } else if (arg === "--mine") {
-      flags.mine = true;
-    } else if ((arg === "--sessions" || arg.startsWith("--sessions=")) && (arg.includes("=") || argv[i + 1])) {
-      const raw = arg.startsWith("--sessions=") ? arg.slice("--sessions=".length) : argv[++i]!;
-      for (const part of raw.split(",")) {
-        const trimmed = part.trim();
-        if (trimmed && !flags.sessions.includes(trimmed)) flags.sessions.push(trimmed);
-      }
-    } else if (arg === "--workspace" && argv[i + 1]) {
-      flags.workspace = argv[++i]!;
-    } else if (arg === "--model" && argv[i + 1]) {
-      flags.model = argv[++i]!;
-    } else if ((arg === "--last" || arg === "--limit") && argv[i + 1]) {
-      const n = parsePositiveInt(argv[++i], 10);
-      flags.last = n;
-      flags.limit = n;
-      flags.hasExplicitLast = true;
-    } else if (arg === "--format" && argv[i + 1]) {
-      flags.format = argv[++i] === "json" ? "json" : "md";
-    } else if (arg === "--data-dir" && argv[i + 1]) {
-      flags.dataDir = argv[++i]!;
-    } else if (arg === "--include-subagents") {
-      flags.includeSubagents = true;
-    } else if (arg === "--min-turns" && argv[i + 1]) {
-      flags.minTurns = parsePositiveInt(argv[++i], 5);
-    } else if (arg === "--days" && argv[i + 1]) {
-      const n = parsePositiveInt(argv[++i], 0);
-      if (n > 0) flags.days = n;
-    } else if (arg === "--baseline-t0" && argv[i + 1]) {
-      const n = parsePositiveInt(argv[++i], 0);
-      if (n > 0) flags.baselineT0 = n;
-    } else if (arg === "--domain-path" && argv[i + 1]) {
-      flags.domainPath = argv[++i]!;
-    } else if (!arg.startsWith("-")) {
-      positional.push(arg);
-    }
-  }
-
-  return { cmd: positional[0] ?? "help", positional: positional.slice(1), flags };
-}
 
 function filterSessions(sessions: SessionSummary[], flags: CliFlags): SessionSummary[] {
   const needle = flags.workspace.toLowerCase();
@@ -160,9 +80,10 @@ function runSessionAnalysis(
 function runSessionAnalysisWithBreakdown(
   conversationsDir: string,
   summary: SessionSummary,
+  allowZeroTurns = false,
 ): { analysis: SessionAnalysis; toolSteps: ToolStepRecord[]; breakdown: ContextBreakdown } | null {
   const raw = loadConversationRaw(conversationsDir, summary.conversationId, { includeLastGenBlob: true });
-  if (!raw || raw.genRows.length === 0) return null;
+  if (!raw || (raw.genRows.length === 0 && !allowZeroTurns)) return null;
 
   const { analysis, genTurns, toolSteps, steps } = buildSessionAnalysis(summary, raw);
   const chosen = selectLatestSnapshotBlob(raw.genRows);
@@ -256,26 +177,7 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd === "help" || cmd === "--help" || cmd === "-h" || (flags.help && cmd === "help")) {
-    console.log(`Uso: agy-ctx <comando> [opções]
-
-Comandos:
-  workspaces                                      Lista workspaces e quantidade de sessões
-  sessions [--workspace <filtro>] [--last 10]     Lista sessões filtradas com resumo de tokens
-  inspect <conversation_id|prefixo> [--mine]      Curva detalhada, Pareto, janela e higiene (--mine)
-  context [conversation_id|prefixo]               Composição da janela de contexto ativa (/context)
-  report [--workspace <filtro>] [--last 10]       Relatório consolidado de baseline
-  models [--workspace <filtro>] [--min-turns 5]   Comparativo Orchestrator vs. Modelo Fixo
-  ttl-curve [--model <texto>] [--workspace <filtro>] [--limit <n>]
-                                                  Curva empírica de TTL do Prompt Cache
-  mine [--sessions <id1,id2>] [--workspace <all|nome>] [--min-turns 5] [--days <N>] [--baseline-t0 <N>] [--domain-path <substr>]
-                                                  Mineração empírica de padrões de uso (use mine --help)
-  watch [--interval 10] [--limit 5] [--workspace <filtro>] [--sessions <id1,id2>] [--once]
-                                                  Radar ao vivo multi-sessão no terminal
-
-Opções:
-  --format md|json       Formato de saída (padrão: md)
-  --data-dir <caminho>   Sobrescreve o diretório ~/.gemini/antigravity
-  --include-subagents    Inclui subtrajetórias no filtro de sessões`);
+    console.log(formatMainHelp());
     return;
   }
 
@@ -372,9 +274,18 @@ Opções:
       process.exit(1);
     }
     const summary = resolveTargetSummary(sessions, query);
-    const result = runSessionAnalysisWithBreakdown(paths.conversationsDir, summary);
+    const parentInput = flags.subagents
+      ? loadMineSessionInput(paths.conversationsDir, summary, { allowZeroTurns: true })
+      : null;
+    const result = parentInput
+      ? {
+          analysis: parentInput.analysis,
+          toolSteps: parentInput.toolSteps,
+          breakdown: parentInput.contextBreakdown!,
+        }
+      : runSessionAnalysisWithBreakdown(paths.conversationsDir, summary, true);
     if (!result) {
-      console.error(`Sessão não encontrada ou sem gen_metadata: ${query}`);
+      console.error(`Sessão não encontrada ou ilegível: ${query}`);
       process.exit(1);
     }
     const sessionHygiene = flags.mine
@@ -385,6 +296,15 @@ Opções:
         })
       : undefined;
 
+    let subagentTree;
+    if (flags.subagents && parentInput) {
+      const childSummaries = loadChildSessionSummaries(paths.summariesDb, summary.conversationId);
+      const childInputs = childSummaries
+        .map((c) => loadMineSessionInput(paths.conversationsDir, c, { allowZeroTurns: true }))
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      subagentTree = buildSubagentTree(parentInput, childInputs);
+    }
+
     if (flags.format === "json") {
       console.log(
         JSON.stringify(
@@ -392,14 +312,17 @@ Opções:
             ...result.analysis,
             contextBreakdown: result.breakdown,
             ...(sessionHygiene ? { sessionHygiene } : {}),
+            ...(subagentTree ? { subagentTree } : {}),
           },
           null,
           2,
         ),
       );
     } else {
-      const baseMd = formatSessionInspectMd(result.analysis, result.breakdown);
-      console.log(sessionHygiene ? `${baseMd}\n\n${formatSessionHygieneMd(sessionHygiene)}` : baseMd);
+      const sections = [formatSessionInspectMd(result.analysis, result.breakdown)];
+      if (sessionHygiene) sections.push(formatSessionHygieneMd(sessionHygiene));
+      if (subagentTree) sections.push(formatSubagentTreeMd(subagentTree));
+      console.log(sections.join("\n\n"));
     }
     return;
   }
@@ -429,7 +352,9 @@ Opções:
         baselineT0: flags.baselineT0,
         domainPath: flags.domainPath,
         includeSubagents: flags.includeSubagents,
+        withSubagents: flags.withSubagents,
         sessions: flags.sessions,
+        summariesDbPath: paths.summariesDb,
         format: flags.format,
       },
       scanSessionsResilient,

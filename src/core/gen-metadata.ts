@@ -12,6 +12,8 @@ export interface GenTurnTelemetry {
   stepIndices: number[];
   modelId: string;
   modelLabel: string;
+  modelEnum?: string;
+  subagentType?: string;
   freshInputTokens: number;
   cacheReadTokens: number;
   totalInputTokens: number;
@@ -24,6 +26,27 @@ export interface GenTurnTelemetry {
   ttftMs: number;
 }
 
+function extractInnerMetadataTags(inner: ReturnType<typeof decodeMessage>): {
+  modelEnum?: string;
+  subagentType?: string;
+} {
+  let modelEnum: string | undefined;
+  let subagentType: string | undefined;
+  for (const field of inner) {
+    if (field.field !== 20 || field.wireType !== 2) continue;
+    const kv = decodeMessage(field.value);
+    const key = getString(kv, 1);
+    const val = getString(kv, 2);
+    if (!val) continue;
+    if (key === "model_enum") modelEnum = val;
+    else if (key === "subagent_type") subagentType = val;
+  }
+  return {
+    ...(modelEnum !== undefined ? { modelEnum } : {}),
+    ...(subagentType !== undefined ? { subagentType } : {}),
+  };
+}
+
 export function parseGenMetadata(genIdx: number, blob: Uint8Array): GenTurnTelemetry {
   const root = decodeMessage(blob);
   const f2 = getBytes(root, 2);
@@ -31,6 +54,7 @@ export function parseGenMetadata(genIdx: number, blob: Uint8Array): GenTurnTelem
 
   const innerBytes = getBytes(root, 1);
   const inner = innerBytes ? decodeMessage(innerBytes) : [];
+  const tags = extractInnerMetadataTags(inner);
 
   const usageBytes = getBytes(inner, 4);
   const usage = usageBytes ? decodeMessage(usageBytes) : [];
@@ -46,11 +70,15 @@ export function parseGenMetadata(genIdx: number, blob: Uint8Array): GenTurnTelem
   const ctxInnerBytes = getBytes(ctxOuter, 10);
   const ctxInner = ctxInnerBytes ? decodeMessage(ctxInnerBytes) : [];
 
+  const rawModelId = getString(inner, 19);
+  const rawModelLabel = getString(inner, 21);
+
   return {
     genIdx,
     stepIndices,
-    modelId: getString(inner, 19) || "unknown",
-    modelLabel: getString(inner, 21) || getString(inner, 19) || "unknown",
+    modelId: rawModelId || "unknown",
+    modelLabel: rawModelLabel || rawModelId || "unknown",
+    ...tags,
     freshInputTokens,
     cacheReadTokens,
     totalInputTokens: freshInputTokens + cacheReadTokens,

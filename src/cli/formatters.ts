@@ -112,12 +112,27 @@ export function formatContextBreakdownMd(
   return lines.join("\n");
 }
 
+function formatInspectModelHeader(s: SessionAnalysis): string {
+  if (s.turnCount === 0 || !s.primaryModel) return "— (0 turns)";
+  if (s.models.length > 1) {
+    return `${s.primaryModel} (todos: ${s.models.join(", ")})`;
+  }
+  const modelIds = [
+    ...new Set(s.turns.map((t) => t.modelId).filter((m): m is string => Boolean(m))),
+  ];
+  if (modelIds.length === 1 && modelIds[0] !== s.primaryModel) {
+    return `${s.primaryModel} (\`${modelIds[0]}\`)`;
+  }
+  return s.primaryModel;
+}
+
 export function formatSessionInspectMd(s: SessionAnalysis, breakdown?: ContextBreakdown): string {
   const lines: string[] = [
     `# Sessão \`${shortId(s.conversationId)}\` — ${s.title}`,
     "",
     `| Métrica | Valor |`,
     `| :--- | ---: |`,
+    `| Modelo | ${formatInspectModelHeader(s)} |`,
     `| Turnos (\`gen_metadata\`) | ${s.turnCount} |`,
     `| Turno 0 Fresh Input (Overhead Fixo) | ${fmtNum(s.turn0FreshInput)} (est. ${fmtNum(s.turn0EstimatedContext)}, gap ${fmtNum(s.turn0OverheadGap)}) |`,
     `| Pico de Contexto | ${fmtNum(s.peakInputTokens)} |`,

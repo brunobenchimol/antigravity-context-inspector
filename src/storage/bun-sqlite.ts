@@ -73,12 +73,26 @@ export function openBunReadOnlyDb(dbPath: string): ReadOnlyDb {
   };
 }
 
+function tableHasColumn(db: ReadOnlyDb, tableName: string, columnName: string): boolean {
+  try {
+    const cols = db.all<{ name: string }>(`PRAGMA table_info(${tableName})`);
+    return cols.some((c) => c.name === columnName);
+  } catch {
+    return false;
+  }
+}
+
 export function loadSessionSummaries(summariesDbPath: string): {
   sessions: SessionSummary[];
   childrenByParent: Map<string, string[]>;
 } {
   const db = openBunReadOnlyDb(summariesDbPath);
   try {
+    const hasAgentName = tableHasColumn(db, "conversation_summaries", "agent_name");
+    const selectCols = hasAgentName
+      ? "conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id, agent_name"
+      : "conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id";
+
     const rows = db.all<{
       conversation_id: string;
       title: string;
@@ -86,8 +100,9 @@ export function loadSessionSummaries(summariesDbPath: string): {
       last_modified_time: string;
       workspace_uris: string;
       parent_conversation_id: string;
+      agent_name?: string;
     }>(`
-      SELECT conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id
+      SELECT ${selectCols}
       FROM conversation_summaries
       ORDER BY last_modified_time DESC
     `);
@@ -115,9 +130,90 @@ export function loadSessionSummaries(summariesDbPath: string): {
       lastModifiedTime: r.last_modified_time,
       workspaceUris: parseWorkspaceUris(r.workspace_uris),
       parentConversationId: r.parent_conversation_id || parentMap.get(r.conversation_id) || "",
+      ...(r.agent_name ? { agentName: r.agent_name } : {}),
     }));
 
     return { sessions, childrenByParent };
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Lista todos os filhos diretos (`parent_conversation_id === parentId`) a partir de
+ * `conversation_summaries.db` via snapshot read-only, sem varrer os `.db` individuais.
+ */
+export function loadChildSessionSummaries(
+  summariesDbPath: string,
+  parentId: string,
+): SessionSummary[] {
+  const query = parentId.trim();
+  if (!query) return [];
+
+  const db = openBunReadOnlyDb(summariesDbPath);
+  try {
+    const hasAgentName = tableHasColumn(db, "conversation_summaries", "agent_name");
+    const selectCols = hasAgentName
+      ? "conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id, agent_name"
+      : "conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id";
+
+    // Resolve prefixo se necessário
+    const parentRow = db.get<{ conversation_id: string }>(
+      "SELECT conversation_id FROM conversation_summaries WHERE conversation_id = ? OR conversation_id LIKE ? LIMIT 1",
+      [query, `${query}%`],
+    );
+    const fullParentId = parentRow?.conversation_id ?? query;
+
+    const directRows = db.all<{
+      conversation_id: string;
+      title: string;
+      step_count: number;
+      last_modified_time: string;
+      workspace_uris: string;
+      parent_conversation_id: string;
+      agent_name?: string;
+    }>(
+      `SELECT ${selectCols}
+       FROM conversation_summaries
+       WHERE parent_conversation_id = ?
+       ORDER BY last_modified_time ASC`,
+      [fullParentId],
+    );
+
+    const byId = new Map<string, SessionSummary>();
+    const pushRow = (r: (typeof directRows)[number], fallbackParent: string) => {
+      if (byId.has(r.conversation_id)) return;
+      byId.set(r.conversation_id, {
+        conversationId: r.conversation_id,
+        title: r.title || "(sem título)",
+        stepCount: r.step_count,
+        lastModifiedTime: r.last_modified_time,
+        workspaceUris: parseWorkspaceUris(r.workspace_uris),
+        parentConversationId: r.parent_conversation_id || fallbackParent,
+        ...(r.agent_name ? { agentName: r.agent_name } : {}),
+      });
+    };
+
+    for (const r of directRows) pushRow(r, fullParentId);
+
+    try {
+      const linkRows = db.all<{ conversation_id: string }>(
+        "SELECT conversation_id FROM conversation_parents WHERE parent_id = ?",
+        [fullParentId],
+      );
+      for (const link of linkRows) {
+        if (byId.has(link.conversation_id)) continue;
+        const r = db.get<(typeof directRows)[number]>(
+          `SELECT ${selectCols} FROM conversation_summaries WHERE conversation_id = ? LIMIT 1`,
+          [link.conversation_id],
+        );
+        if (r) pushRow(r, fullParentId);
+      }
+    } catch {
+      // Tabela opcional em versões mais antigas
+    }
+
+    return [...byId.values()];
   } finally {
     db.close();
   }

@@ -139,3 +139,58 @@ export function parseToolStep(
     genIdxRef: genIdxRaw > 0 || refBytes ? genIdxRaw : null,
   };
 }
+
+export interface StepWindowStats {
+  startedAtMs: number | null;
+  endedAtMs: number | null;
+  stepErrorCount: number;
+}
+
+export interface StepRowEnvelopeInput {
+  stepType: number;
+  status: number;
+  hasError: boolean;
+  payload: Uint8Array | null;
+  toolStep?: ToolStepRecord | null;
+}
+
+const STEP_TYPE_ERROR = 17;
+
+/** Extrai janela temporal e contagem de erros considerando todos os steps (incluindo prompts, respostas e erros). */
+export function extractStepWindowStats(rows: readonly StepRowEnvelopeInput[]): StepWindowStats {
+  let startedAtMs: number | null = null;
+  let endedAtMs: number | null = null;
+  let stepErrorCount = 0;
+
+  for (const r of rows) {
+    let createdAtMs = r.toolStep?.createdAtMs ?? null;
+    let completedAtMs = r.toolStep?.completedAtMs ?? null;
+
+    if ((createdAtMs === null || completedAtMs === null) && r.payload && r.payload.length > 0) {
+      const root = decodeMessage(r.payload);
+      const metaBytes = getBytes(root, 5);
+      if (metaBytes) {
+        const meta = decodeMessage(metaBytes);
+        createdAtMs ??= decodeTimestampMs(getBytes(meta, 1));
+        completedAtMs ??= decodeTimestampMs(getBytes(meta, 8));
+      }
+    }
+
+    for (const ts of [createdAtMs, completedAtMs]) {
+      if (ts !== null && Number.isFinite(ts) && ts > 0) {
+        if (startedAtMs === null || ts < startedAtMs) startedAtMs = ts;
+        if (endedAtMs === null || ts > endedAtMs) endedAtMs = ts;
+      }
+    }
+
+    if (r.toolStep) {
+      if (r.toolStep.isError ?? (r.toolStep.hasError || r.toolStep.status === 4 || r.toolStep.status === 7)) {
+        stepErrorCount += 1;
+      }
+    } else if (r.stepType === STEP_TYPE_ERROR || r.hasError || r.status === 4 || r.status === 7) {
+      stepErrorCount += 1;
+    }
+  }
+
+  return { startedAtMs, endedAtMs, stepErrorCount };
+}
