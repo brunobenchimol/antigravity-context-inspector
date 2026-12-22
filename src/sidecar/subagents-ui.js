@@ -12,6 +12,7 @@
   let stale = false;
   let errorMsg = "";
   let requestSeq = 0;
+  let inFlightRootId = "";
 
   const byId = (id) => document.getElementById(id);
 
@@ -45,6 +46,8 @@
 
   function renderRollup(r) {
     const errCls = r.combinedErrors > 0 ? "bd-dup-hi" : "";
+    const chFresh = Number(r.childrenFreshInput || 0);
+    const chCache = Number(r.childrenCacheRead || 0);
     return `<div class="sub-rollup">
       <div class="sub-rollup-grid">
         <div class="hyg-kv">
@@ -55,14 +58,17 @@
           <span class="muted">Max Child Peak</span>
           <span class="mono">${ctx.fmtK(r.maxChildPeakContextTokens)}</span>
         </div>
-        <div class="hyg-kv" title="${ctx.esc(`Fresh: ${ctx.fmt(r.combinedFreshInput)} | Cache: ${ctx.fmt(r.combinedCacheRead)}`)}">
+        <div class="hyg-kv" title="${ctx.esc(`Subagents only — Fresh: ${ctx.fmt(chFresh)} | Cache: ${ctx.fmt(chCache)}`)}">
+          <span class="muted">Subagents Fresh / Cache</span>
+          <span class="mono">${ctx.fmtK(chFresh)} / ${ctx.fmtK(chCache)}</span>
+        </div>
+        <div class="hyg-kv" title="${ctx.esc(`Parent + Subagents — Fresh: ${ctx.fmt(r.combinedFreshInput)} | Cache: ${ctx.fmt(r.combinedCacheRead)}`)}">
           <span class="muted">Combined Fresh / Cache</span>
           <span class="mono">${ctx.fmtK(r.combinedFreshInput)} / ${ctx.fmtK(r.combinedCacheRead)}</span>
         </div>
       </div>
       <div class="bd-row">
         <span class="mono muted">MCP <span style="color:var(--ci-fg);">${r.combinedMcpCalls}</span> · Writes <span style="color:var(--ci-fg);">${r.combinedWriteCalls}</span> · Err <span class="${errCls}">${r.combinedErrors}</span></span>
-        <button type="button" class="bd-btn" data-sub-refresh="1"${loading ? " disabled" : ""}>Refresh</button>
       </div>
     </div>`;
   }
@@ -120,7 +126,7 @@
     if (errorMsg && !loadedData) {
       body.innerHTML = `<div class="bd-foot" style="border-top:0;padding-top:0;">
         <span class="muted title-trunc" title="${ctx.esc(errorMsg)}">${ctx.esc(errorMsg)}</span>
-        <button type="button" class="bd-btn" data-sub-refresh="1">Retry</button>
+        <button type="button" class="bd-btn" data-sub-retry="1">Retry</button>
       </div>`;
       return;
     }
@@ -145,12 +151,12 @@
   }
 
   async function fetchTree(forceRefresh) {
-    if (!ctx || !rootId || loading) return;
+    if (!ctx || !rootId || (loading && inFlightRootId === rootId)) return false;
     const targetRoot = rootId;
     const expectedSubCount = rootSubCount;
-    const expectedRootSig = rootSig;
     const seq = ++requestSeq;
     loading = true;
+    inFlightRootId = targetRoot;
     errorMsg = "";
     renderBody();
     try {
@@ -164,27 +170,31 @@
         }),
       });
       const json = await res.json();
-      if (seq !== requestSeq || targetRoot !== rootId) return;
+      if (seq !== requestSeq || targetRoot !== rootId) return false;
       if (json && json.tree) {
         loadedData = json;
         loadedRootId = json.tree.parentId || targetRoot;
         loadedSubCount = Number(
           (json.tree.rollup && json.tree.rollup.subagentCount) ?? expectedSubCount,
         );
-        loadedRootSig = expectedRootSig;
+        loadedRootSig = rootSig;
         stale =
           rootSubCount !== loadedSubCount ||
           Boolean(rootSig && loadedRootSig && rootSig !== loadedRootSig);
+        return true;
       } else {
         loadedData = null;
         errorMsg = (json && json.error) || "Subagent tree unavailable";
+        return false;
       }
     } catch (err) {
-      if (seq !== requestSeq || targetRoot !== rootId) return;
+      if (seq !== requestSeq || targetRoot !== rootId) return false;
       errorMsg = err && err.message ? err.message : "Request failed";
+      return false;
     } finally {
       if (seq === requestSeq) {
         loading = false;
+        inFlightRootId = "";
         renderBody();
       }
     }
@@ -193,6 +203,7 @@
   function collapse() {
     requestSeq += 1;
     loading = false;
+    inFlightRootId = "";
     stale = false;
     errorMsg = "";
     loadedData = null;
@@ -229,7 +240,10 @@
       });
     }
     if (noticeBtn) {
-      noticeBtn.addEventListener("click", () => fetchTree(true));
+      noticeBtn.addEventListener("click", () => {
+        if (ctx && typeof ctx.onRefreshAll === "function") ctx.onRefreshAll();
+        else fetchTree(true);
+      });
     }
     if (focusWrap) {
       focusWrap.addEventListener("click", (e) => {
@@ -248,8 +262,8 @@
     }
     if (body) {
       body.addEventListener("click", (e) => {
-        const refreshBtn = e.target instanceof Element ? e.target.closest("[data-sub-refresh]") : null;
-        if (refreshBtn) {
+        const retryBtn = e.target instanceof Element ? e.target.closest("[data-sub-retry]") : null;
+        if (retryBtn) {
           fetchTree(true);
           return;
         }
@@ -346,5 +360,21 @@
     bind,
     collapse,
     onState,
+    isOpen() {
+      const details = byId("subagentDetails");
+      return Boolean(details && details.open && rootId && rootSubCount > 0);
+    },
+    refresh(forceRefresh) {
+      return fetchTree(forceRefresh);
+    },
+    markRootSynced(sig, subCount) {
+      if (!loadedData || loadedRootId !== rootId || loading) return;
+      if (sig) loadedRootSig = sig;
+      if (Number.isFinite(subCount)) loadedSubCount = subCount;
+      stale =
+        rootSubCount !== loadedSubCount ||
+        Boolean(rootSig && loadedRootSig && rootSig !== loadedRootSig);
+      syncNotice();
+    },
   };
 })();

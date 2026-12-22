@@ -324,6 +324,8 @@ describe("subagent-tree, model telemetry & 0-turn edge cases", () => {
       zeroTurnCount: 1,
       parentPeakContextTokens: 28_000,
       maxChildPeakContextTokens: 15_000,
+      childrenFreshInput: 15_000,
+      childrenCacheRead: 0,
       combinedTurns: 3,
       combinedFreshInput: 43_000,
       combinedCacheRead: 25_000,
@@ -337,7 +339,15 @@ describe("subagent-tree, model telemetry & 0-turn edge cases", () => {
     expect(md).toContain("## Árvore de Subagentes & Rollup");
     expect(md).toContain("| **Rollup (Pai + 2 Filhos)** |");
     expect(md).toContain("**Pai 28,000** (Max Filho 15,000)");
+    expect(md).toContain("**Somente Filhos:** **15,000** Fresh In, **0** Cache Read");
     expect(md).toContain("— (0 turns)");
+
+    // Caso com 0 filhos: recorte exclusivo dos filhos deve ser 0 / 0
+    const solo = buildSubagentTree({ summary: parentSummary, analysis: parentAnalysis, toolSteps: [] }, []);
+    expect(solo.rollup.childrenFreshInput).toBe(0);
+    expect(solo.rollup.childrenCacheRead).toBe(0);
+    expect(solo.rollup.combinedFreshInput).toBe(parentAnalysis.totalFreshInput);
+    expect(solo.rollup.combinedCacheRead).toBe(parentAnalysis.totalCacheRead);
   });
 
   test("mine --sessions nunca descarta subagentes explícitos nem falha em 0 turnos", () => {
@@ -457,6 +467,8 @@ describe("subagent-tree, model telemetry & 0-turn edge cases", () => {
     expect(inspectJson.sessionHygiene).toBeDefined();
     expect(inspectJson.subagentTree.rollup.subagentCount).toBe(2);
     expect(inspectJson.subagentTree.rollup.zeroTurnCount).toBe(1);
+    expect(inspectJson.subagentTree.rollup.childrenFreshInput).toBe(13_355);
+    expect(inspectJson.subagentTree.rollup.childrenCacheRead).toBe(0);
     expect(inspectJson.subagentTree.rollup.combinedWriteCalls).toBe(1);
     expect(inspectJson.subagentTree.rollup.combinedErrors).toBe(1);
 

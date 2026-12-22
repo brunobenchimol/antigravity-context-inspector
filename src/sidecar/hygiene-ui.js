@@ -9,6 +9,7 @@
   let stale = false;
   let errorMsg = "";
   let requestSeq = 0;
+  let inFlightTargetId = "";
 
   const byId = (id) => document.getElementById(id);
 
@@ -175,7 +176,6 @@
     const cacheTag = data.cached ? " · cached" : "";
     return `<div class="bd-foot">
       <span class="mono title-trunc" title="${ctx.esc(`Signature: ${data.signature || "-"} | Turns: ${data.turnCount || 0}`)}">Mode: ${ctx.esc(mode)} · ${ctx.esc(timeLabel)}${cacheTag}</span>
-      <button type="button" class="bd-btn" data-hyg-refresh="1"${loading ? " disabled" : ""}>Refresh</button>
     </div>`;
   }
 
@@ -191,7 +191,7 @@
     if (errorMsg && !loadedData) {
       body.innerHTML = `<div class="bd-foot">
         <span class="muted title-trunc" title="${ctx.esc(errorMsg)}">${ctx.esc(errorMsg)}</span>
-        <button type="button" class="bd-btn" data-hyg-refresh="1">Retry</button>
+        <button type="button" class="bd-btn" data-hyg-retry="1">Retry</button>
       </div>`;
       return;
     }
@@ -211,10 +211,11 @@
   }
 
   async function fetchHygiene(forceRefresh) {
-    if (!ctx || !activeSessionId || loading) return;
+    if (!ctx || !activeSessionId || (loading && inFlightTargetId === activeSessionId)) return false;
     const targetId = activeSessionId;
     const seq = ++requestSeq;
     loading = true;
+    inFlightTargetId = targetId;
     errorMsg = "";
     renderBody();
     try {
@@ -228,35 +229,44 @@
         }),
       });
       const json = await res.json();
-      if (seq !== requestSeq || targetId !== activeSessionId) return;
+      if (seq !== requestSeq || targetId !== activeSessionId) return false;
       if (json && json.report) {
         loadedData = json;
         loadedConversationId = json.report.conversationId || targetId;
         loadedTurnCount = Number(json.turnCount || activeSessionTurnCount || 0);
         stale = activeSessionTurnCount > loadedTurnCount;
+        return true;
       } else {
         loadedData = null;
         errorMsg = (json && json.error) || "Session hygiene unavailable";
+        return false;
       }
     } catch (err) {
-      if (seq !== requestSeq || targetId !== activeSessionId) return;
+      if (seq !== requestSeq || targetId !== activeSessionId) return false;
       errorMsg = err && err.message ? err.message : "Request failed";
+      return false;
     } finally {
       if (seq === requestSeq) {
         loading = false;
+        inFlightTargetId = "";
         renderBody();
       }
     }
   }
 
-  function collapse() {
+  function clearLoadedState() {
     requestSeq += 1;
     loading = false;
+    inFlightTargetId = "";
     stale = false;
     errorMsg = "";
     loadedData = null;
     loadedConversationId = "";
     loadedTurnCount = 0;
+  }
+
+  function collapse() {
+    clearLoadedState();
     const details = byId("sessionHygieneDetails");
     if (details && details.open) details.open = false;
     syncNotice();
@@ -280,24 +290,39 @@
       });
     }
     if (noticeBtn) {
-      noticeBtn.addEventListener("click", () => fetchHygiene(true));
+      noticeBtn.addEventListener("click", () => {
+        if (ctx && typeof ctx.onRefreshAll === "function") ctx.onRefreshAll();
+        else fetchHygiene(true);
+      });
     }
     if (body) {
       body.addEventListener("click", (e) => {
-        const btn = e.target instanceof Element ? e.target.closest("[data-hyg-refresh]") : null;
+        const btn = e.target instanceof Element ? e.target.closest("[data-hyg-retry]") : null;
         if (btn) fetchHygiene(true);
       });
     }
   }
 
-  function onSessionState(session) {
+  function onSessionState(session, opts) {
     const nextId = session && session.conversationId ? session.conversationId : "";
     const nextTurns = session ? Number(session.turnCount || 0) : 0;
+    const preserveOpen = Boolean(opts && opts.preserveOpen);
 
     if (nextId !== activeSessionId) {
       activeSessionId = nextId;
       activeSessionTurnCount = nextTurns;
-      collapse();
+      if (preserveOpen) {
+        clearLoadedState();
+        syncNotice();
+        const details = byId("sessionHygieneDetails");
+        if (details && details.open && nextId) {
+          fetchHygiene(false);
+        } else {
+          renderBody();
+        }
+      } else {
+        collapse();
+      }
       return;
     }
 
@@ -323,5 +348,12 @@
     bind,
     collapse,
     onSessionState,
+    isOpen() {
+      const details = byId("sessionHygieneDetails");
+      return Boolean(details && details.open && activeSessionId);
+    },
+    refresh(forceRefresh) {
+      return fetchHygiene(forceRefresh);
+    },
   };
 })();

@@ -237,6 +237,8 @@ describe("SidecarService subagent tree, root filtering & WAL cache", () => {
     const treeRes1 = service.getSubagentTree({ parentConversationId: parentId }, t0 + 30_000);
     expect(treeRes1.cached).toBe(false);
     expect(treeRes1.tree).toEqual(cliTree);
+    expect(treeRes1.tree?.rollup.childrenFreshInput).toBe(13_355);
+    expect(treeRes1.tree?.rollup.childrenCacheRead).toBe(0);
     expect(service.getSubagentStats()).toEqual({ parses: 1, cacheHits: 0 });
 
     // 5. Cache hit on identical WAL signatures
@@ -307,6 +309,8 @@ describe("SidecarService subagent tree, root filtering & WAL cache", () => {
       const r = service.getSubagentTree({ parentConversationId: `root-lru-${i}` }, nowMs);
       expect(r.cached).toBe(false);
       expect(r.tree).not.toBeNull();
+      expect(r.tree?.rollup.childrenFreshInput).toBe(0);
+      expect(r.tree?.rollup.childrenCacheRead).toBe(0);
     }
     expect(service.getSubagentTree({ parentConversationId: "root-lru-1" }, nowMs).cached).toBe(true);
 

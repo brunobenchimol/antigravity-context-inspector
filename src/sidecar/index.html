@@ -113,7 +113,7 @@
     .sub-badge { text-transform: none; letter-spacing: 0; font-weight: 600; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sub-panel { margin-top: 6px; background: var(--ci-panel); border: 1px solid var(--ci-border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 11px; }
     .sub-rollup { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--ci-border); }
-    .sub-rollup-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .sub-rollup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
     .sub-list { display: flex; flex-direction: column; gap: 3px; }
     .sub-node { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 4px 6px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
     .sub-node:hover { background: var(--ci-hover); }
@@ -129,13 +129,14 @@
   </style>
 </head>
 <body class="col">
-  <div class="row between">
+  <div class="row between" style="flex-wrap:wrap;">
     <div class="tabs">
       <button id="tabLive" class="tab active" type="button">Live</button>
       <button id="tabTurns" class="tab" type="button">Turns &amp; AUC</button>
       <button id="tabTtl" class="tab" type="button">TTL Curve</button>
     </div>
-    <div class="row muted mono" style="gap:4px;font-size:11px;flex-shrink:0;">
+    <div class="row muted mono" style="gap:6px;font-size:11px;flex-shrink:0;">
+      <button id="globalRefreshBtn" type="button" class="bd-btn nowrap" title="Refresh active view and open accordions">↻ Refresh</button>
       <span id="appVersion" title="Plugin version"><!--__APP_VERSION__--></span>
       <span id="statusDot" title="Last telemetry poll timestamp">...</span>
     </div>
@@ -306,7 +307,6 @@
       <div class="row">
         <select id="ttlModelFilter" aria-label="Filter TTL curve by model"><option value="ALL">All Models</option></select>
         <select id="ttlWsFilter" aria-label="Filter TTL curve by workspace"><option value="ALL">All Workspaces</option></select>
-        <button id="ttlRefreshBtn" type="button" title="Re-scan all conversation databases via WAL snapshot">Refresh</button>
       </div>
       <div id="ttlSummary" class="kpi-sub mono">Open tab to compute empirical prompt cache survival curve.</div>
     </div>

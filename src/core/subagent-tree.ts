@@ -44,6 +44,8 @@ export interface SubagentTreeRollup {
   zeroTurnCount: number;
   parentPeakContextTokens: number;
   maxChildPeakContextTokens: number;
+  childrenFreshInput: number;
+  childrenCacheRead: number;
   combinedTurns: number;
   combinedFreshInput: number;
   combinedCacheRead: number;
@@ -188,11 +190,15 @@ export function buildSubagentTree(
   const nodes = [parentNode, ...childNodes];
   let maxChildPeakContextTokens = 0;
   let zeroTurnCount = 0;
+  let childrenFreshInput = 0;
+  let childrenCacheRead = 0;
   for (const c of childNodes) {
     if (c.peakContextTokens > maxChildPeakContextTokens) {
       maxChildPeakContextTokens = c.peakContextTokens;
     }
     if (c.turns === 0) zeroTurnCount += 1;
+    childrenFreshInput += c.totalFreshInput;
+    childrenCacheRead += c.totalCacheRead;
   }
 
   let combinedTurns = 0;
@@ -221,6 +227,8 @@ export function buildSubagentTree(
       zeroTurnCount,
       parentPeakContextTokens: parentNode.peakContextTokens,
       maxChildPeakContextTokens,
+      childrenFreshInput,
+      childrenCacheRead,
       combinedTurns,
       combinedFreshInput,
       combinedCacheRead,

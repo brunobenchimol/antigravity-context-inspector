@@ -33,6 +33,7 @@
   let stale = false;
   let errorMsg = "";
   let requestSeq = 0;
+  let inFlightTargetId = "";
 
   const byId = (id) => document.getElementById(id);
 
@@ -168,7 +169,6 @@
       : "";
     return `<div class="bd-foot">
       <span class="mono title-trunc" title="${ctx.esc(modeTip)}">Mode: ${modeLabel} (${turnTag})${hrText ? ` · ${hrText}` : ""}</span>
-      <button type="button" class="bd-btn" data-bd-refresh="1"${loading ? " disabled" : ""}>Refresh</button>
     </div>`;
   }
 
@@ -184,7 +184,7 @@
     if (errorMsg && !loadedData) {
       body.innerHTML = `<div class="bd-foot">
         <span class="muted title-trunc" title="${ctx.esc(errorMsg)}">${ctx.esc(errorMsg)}</span>
-        <button type="button" class="bd-btn" data-bd-refresh="1">Retry</button>
+        <button type="button" class="bd-btn" data-bd-retry="1">Retry</button>
       </div>`;
       return;
     }
@@ -211,10 +211,11 @@
   }
 
   async function fetchBreakdown(forceRefresh) {
-    if (!ctx || !activeSessionId || loading) return;
+    if (!ctx || !activeSessionId || (loading && inFlightTargetId === activeSessionId)) return false;
     const targetId = activeSessionId;
     const seq = ++requestSeq;
     loading = true;
+    inFlightTargetId = targetId;
     errorMsg = "";
     renderBody();
     try {
@@ -228,35 +229,44 @@
         }),
       });
       const json = await res.json();
-      if (seq !== requestSeq || targetId !== activeSessionId) return;
+      if (seq !== requestSeq || targetId !== activeSessionId) return false;
       if (json && json.breakdown) {
         loadedData = json;
         loadedConversationId = json.breakdown.conversationId || targetId;
         loadedTurnCount = Number(json.turnCount || activeSessionTurnCount || 0);
         stale = activeSessionTurnCount > loadedTurnCount;
+        return true;
       } else {
         loadedData = null;
         errorMsg = (json && json.error) || "Breakdown unavailable";
+        return false;
       }
     } catch (err) {
-      if (seq !== requestSeq || targetId !== activeSessionId) return;
+      if (seq !== requestSeq || targetId !== activeSessionId) return false;
       errorMsg = err && err.message ? err.message : "Request failed";
+      return false;
     } finally {
       if (seq === requestSeq) {
         loading = false;
+        inFlightTargetId = "";
         renderBody();
       }
     }
   }
 
-  function collapse() {
+  function clearLoadedState() {
     requestSeq += 1;
     loading = false;
+    inFlightTargetId = "";
     stale = false;
     errorMsg = "";
     loadedData = null;
     loadedConversationId = "";
     loadedTurnCount = 0;
+  }
+
+  function collapse() {
+    clearLoadedState();
     const details = byId("ctxBreakdownDetails");
     if (details && details.open) details.open = false;
     syncNotice();
@@ -284,25 +294,40 @@
       });
     }
     if (noticeBtn) {
-      noticeBtn.addEventListener("click", () => fetchBreakdown(true));
+      noticeBtn.addEventListener("click", () => {
+        if (ctx && typeof ctx.onRefreshAll === "function") ctx.onRefreshAll();
+        else fetchBreakdown(true);
+      });
     }
     if (body) {
       body.addEventListener("click", (e) => {
-        const btn = e.target instanceof Element ? e.target.closest("[data-bd-refresh]") : null;
+        const btn = e.target instanceof Element ? e.target.closest("[data-bd-retry]") : null;
         if (btn) fetchBreakdown(true);
       });
     }
   }
 
-  function onSessionState(session, contextLimit) {
+  function onSessionState(session, contextLimit, opts) {
     const nextId = session && session.conversationId ? session.conversationId : "";
     const nextTurns = session ? Number(session.turnCount || 0) : 0;
+    const preserveOpen = Boolean(opts && opts.preserveOpen);
     activeContextLimit = Number(contextLimit || DEFAULT_CONTEXT_LIMIT);
 
     if (nextId !== activeSessionId) {
       activeSessionId = nextId;
       activeSessionTurnCount = nextTurns;
-      collapse();
+      if (preserveOpen) {
+        clearLoadedState();
+        syncNotice();
+        const details = byId("ctxBreakdownDetails");
+        if (details && details.open && nextId) {
+          fetchBreakdown(false);
+        } else {
+          renderBody();
+        }
+      } else {
+        collapse();
+      }
       return;
     }
 
@@ -328,5 +353,12 @@
     bind,
     collapse,
     onSessionState,
+    isOpen() {
+      const details = byId("ctxBreakdownDetails");
+      return Boolean(details && details.open && activeSessionId);
+    },
+    refresh(forceRefresh) {
+      return fetchBreakdown(forceRefresh);
+    },
   };
 })();

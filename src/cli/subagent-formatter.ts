@@ -59,7 +59,7 @@ export function formatSubagentTreeMd(
   lines.push(
     `| **Rollup (Pai + ${fmtNum(r.subagentCount)} Filhos)** | — | ${zeroSummary} | — | **${fmtNum(r.combinedTurns)}** | — | **Pai ${fmtNum(r.parentPeakContextTokens)}** (Max Filho ${fmtNum(r.maxChildPeakContextTokens)}) | **${fmtNum(r.combinedFreshInput)}** | **${fmtNum(r.combinedCacheRead)}** | **${fmtNum(r.combinedMcpCalls)}** | **${fmtNum(r.combinedWriteCalls)}** | **${fmtNum(r.combinedErrors)}** | Shell: ${fmtNum(r.combinedShellCalls)} |`,
     "",
-    `> **Isolamento de Pico:** Pico Pai = **${fmtNum(r.parentPeakContextTokens)}** tokens vs. Max Filho = **${fmtNum(r.maxChildPeakContextTokens)}** tokens | **Total Combinado:** **${fmtNum(r.combinedTurns)}** turnos, **${fmtNum(r.combinedFreshInput)}** Fresh In, **${fmtNum(r.combinedCacheRead)}** Cache Read, **${fmtNum(r.combinedMcpCalls)}** MCP, **${fmtNum(r.combinedWriteCalls)}** Writes, **${fmtNum(r.combinedShellCalls)}** Shell, **${fmtNum(r.combinedErrors)}** Erros.`,
+    `> **Isolamento de Pico:** Pico Pai = **${fmtNum(r.parentPeakContextTokens)}** tokens vs. Max Filho = **${fmtNum(r.maxChildPeakContextTokens)}** tokens | **Somente Filhos:** **${fmtNum(r.childrenFreshInput)}** Fresh In, **${fmtNum(r.childrenCacheRead)}** Cache Read | **Total Combinado:** **${fmtNum(r.combinedTurns)}** turnos, **${fmtNum(r.combinedFreshInput)}** Fresh In, **${fmtNum(r.combinedCacheRead)}** Cache Read, **${fmtNum(r.combinedMcpCalls)}** MCP, **${fmtNum(r.combinedWriteCalls)}** Writes, **${fmtNum(r.combinedShellCalls)}** Shell, **${fmtNum(r.combinedErrors)}** Erros.`,
   );
 
   return lines.join("\n");

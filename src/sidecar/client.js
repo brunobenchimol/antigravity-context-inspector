@@ -13,11 +13,7 @@ const el = (id) => document.getElementById(id);
 function cleanPath(raw) {
   let s = String(raw || "").trim();
   if (s.toLowerCase().startsWith("file://")) {
-    try {
-      s = decodeURIComponent(s.replace(/^file:\/\/\/?/i, ""));
-    } catch {
-      s = s.replace(/^file:\/\/\/?/i, "");
-    }
+    try { s = decodeURIComponent(s.replace(/^file:\/\/\/?/i, "")); } catch { s = s.replace(/^file:\/\/\/?/i, ""); }
   }
   s = s.replace(/\\/g, "/").replace(/\/+$/, "");
   return /^\/[a-zA-Z]:\//.test(s) ? s.slice(1) : s;
@@ -28,10 +24,8 @@ function toWorkspaceRelative(rawTarget, workspaceRoot) {
   if (!workspaceRoot || !/^([a-zA-Z]:[\\/]|\/[^/\s]|file:\/\/)/i.test(target)) return target;
   const normT = cleanPath(target);
   const normR = cleanPath(workspaceRoot);
-  const lowT = normT.toLowerCase();
-  const lowR = normR.toLowerCase();
-  if (lowT === lowR) return ".";
-  return lowT.startsWith(lowR + "/") ? normT.slice(normR.length + 1) : normT;
+  if (normT.toLowerCase() === normR.toLowerCase()) return ".";
+  return normT.toLowerCase().startsWith(normR.toLowerCase() + "/") ? normT.slice(normR.length + 1) : normT;
 }
 
 function formatMmSs(remMs) {
@@ -43,20 +37,12 @@ function formatMmSs(remMs) {
 const pad2 = (n) => String(n).padStart(2, "0");
 
 function formatTurnTime(tsMs) {
-  if (typeof tsMs !== "number" || !Number.isFinite(tsMs) || tsMs <= 0) {
-    return { text: "—", title: "" };
-  }
+  if (typeof tsMs !== "number" || !Number.isFinite(tsMs) || tsMs <= 0) return { text: "—", title: "" };
   const d = new Date(tsMs);
   if (Number.isNaN(d.getTime())) return { text: "—", title: "" };
-  const dd = pad2(d.getDate());
-  const mm = pad2(d.getMonth() + 1);
-  const hh = pad2(d.getHours());
-  const mi = pad2(d.getMinutes());
-  const ss = pad2(d.getSeconds());
-  return {
-    text: `${dd}/${mm} ${hh}:${mi}:${ss}`,
-    title: `${dd}/${mm}/${d.getFullYear()} ${hh}:${mi}:${ss}`,
-  };
+  const dmy = `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`;
+  const hms = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  return { text: `${dmy} ${hms}`, title: `${dmy}/${d.getFullYear()} ${hms}` };
 }
 
 function zoneStyle(zone) {
@@ -69,11 +55,29 @@ function zoneStyle(zone) {
 let activeTab = "live";
 let turnsMode = "last12";
 let pinnedId = "";
+let activeRootId = "";
+let lastSameFamily = false;
 let lastState = null;
+let pollSeq = 0;
+let refreshing = false;
 let ttlLoaded = false;
 let ttlLoading = false;
 let ttlData = null;
 let ttlError = "";
+
+function collapseAllAccordions() {
+  if (breakdownUi) breakdownUi.collapse();
+  if (hygieneUi) hygieneUi.collapse();
+  if (subagentsUi) subagentsUi.collapse();
+}
+
+function syncRefreshBtn() {
+  const btn = el("globalRefreshBtn");
+  if (!btn) return;
+  const busy = refreshing || (activeTab === "ttl" && ttlLoading);
+  btn.disabled = busy;
+  btn.setAttribute("aria-busy", busy ? "true" : "false");
+}
 
 function setTab(tab) {
   activeTab = tab;
@@ -81,20 +85,16 @@ function setTab(tab) {
   el("tabTurns").classList.toggle("active", tab === "turns");
   el("tabTtl").classList.toggle("active", tab === "ttl");
   render();
+  syncRefreshBtn();
   if (tab === "ttl" && !ttlLoaded && !ttlLoading) fetchTtlCurve(false);
 }
 
 el("tabLive").addEventListener("click", () => setTab("live"));
 el("tabTurns").addEventListener("click", () => setTab("turns"));
 el("tabTtl").addEventListener("click", () => setTab("ttl"));
-el("btnTurnsLast12").addEventListener("click", () => {
-  turnsMode = "last12";
-  render();
-});
-el("btnTurnsEvents").addEventListener("click", () => {
-  turnsMode = "events";
-  render();
-});
+el("btnTurnsLast12").addEventListener("click", () => { turnsMode = "last12"; render(); });
+el("btnTurnsEvents").addEventListener("click", () => { turnsMode = "events"; render(); });
+el("globalRefreshBtn").addEventListener("click", () => refreshAll());
 let breakdownUi = null;
 let hygieneUi = null;
 let subagentsUi = null;
@@ -108,11 +108,10 @@ const uiHelpers = {
   fmtK,
   fmtPct,
   esc,
+  onRefreshAll: () => refreshAll(),
   onSelectConversation: (id) => {
     if (!id) return;
     pinnedId = id;
-    if (breakdownUi) breakdownUi.collapse();
-    if (hygieneUi) hygieneUi.collapse();
     pollState();
   },
 };
@@ -125,23 +124,18 @@ if (subagentsUi) { subagentsUi.init(uiHelpers); subagentsUi.bind(); }
 
 el("sessionSelect").addEventListener("change", (e) => {
   pinnedId = e.target.value;
-  if (breakdownUi) breakdownUi.collapse();
-  if (hygieneUi) hygieneUi.collapse();
-  if (subagentsUi) subagentsUi.collapse();
+  collapseAllAccordions();
   pollState();
 });
 el("ttlModelFilter").addEventListener("change", () => fetchTtlCurve(false));
 el("ttlWsFilter").addEventListener("change", () => fetchTtlCurve(false));
-el("ttlRefreshBtn").addEventListener("click", () => fetchTtlCurve(true));
 
 el("activeBody").addEventListener("click", (e) => {
   const row = e.target instanceof Element ? e.target.closest("tr[data-id]") : null;
   if (!row) return;
   pinnedId = row.getAttribute("data-id") || "";
   el("sessionSelect").value = pinnedId;
-  if (breakdownUi) breakdownUi.collapse();
-  if (hygieneUi) hygieneUi.collapse();
-  if (subagentsUi) subagentsUi.collapse();
+  collapseAllAccordions();
   pollState();
 });
 
@@ -152,19 +146,13 @@ async function detectActiveConversationId() {
   const sc = window.sidecar;
   if (!sc) return undefined;
   for (const fn of ["getConversationId", "getActiveConversationId", "getCurrentConversationId"]) {
-    if (typeof sc[fn] === "function") {
-      try {
-        const v = await sc[fn]();
-        if (typeof v === "string" && v.trim()) return v.trim();
-      } catch {}
-    }
+    if (typeof sc[fn] !== "function") continue;
+    try { const v = await sc[fn](); if (typeof v === "string" && v.trim()) return v.trim(); } catch {}
   }
   for (const key of ["conversationId", "activeConversationId", "cascadeId"]) {
     if (typeof sc[key] === "string" && sc[key].trim()) return sc[key].trim();
   }
-  if (sc.agent && typeof sc.agent.conversationId === "string" && sc.agent.conversationId.trim()) {
-    return sc.agent.conversationId.trim();
-  }
+  if (sc.agent && typeof sc.agent.conversationId === "string" && sc.agent.conversationId.trim()) return sc.agent.conversationId.trim();
   return undefined;
 }
 
@@ -177,16 +165,13 @@ function updateTtlClock() {
     el("ttlClock").textContent = formatMmSs(rem);
     const badge = el("ttlBadge");
     if (rem <= 0) {
-      badge.className = "badge b-danger";
-      badge.textContent = "EXPIRED";
+      badge.className = "badge b-danger"; badge.textContent = "EXPIRED";
       el("ttlSub").textContent = "Next turn rehydrates prompt cache (Fresh Input)";
     } else if (sec <= 60) {
-      badge.className = "badge b-warn";
-      badge.textContent = "< 1 MIN";
+      badge.className = "badge b-warn"; badge.textContent = "< 1 MIN";
       el("ttlSub").textContent = "Warning: prompt cache window about to expire";
     } else {
-      badge.className = "badge b-ok";
-      badge.textContent = "WARM";
+      badge.className = "badge b-ok"; badge.textContent = "WARM";
       el("ttlSub").textContent = "Cache warm (5 min timer resets on every turn)";
     }
   }
@@ -208,10 +193,9 @@ function syncSelector(recent, state) {
   const rootTitle = rootItem ? rootItem.title : (activeSession ? activeSession.title : "");
   const rootSubCount = Number((state && state.rootSubagentCount) || 0);
   const subSuffix = rootSubCount > 0 ? ` · ${rootSubCount} sub` : "";
-  const currentLabel =
-    rootId && !pinnedId
-      ? `Current Conversation — ${rootId.slice(0, 8)}${rootTitle ? ` (${rootTitle})` : ""}${subSuffix}`
-      : "Current Conversation";
+  const currentLabel = rootId && !pinnedId
+    ? `Current Conversation — ${rootId.slice(0, 8)}${rootTitle ? ` (${rootTitle})` : ""}${subSuffix}`
+    : "Current Conversation";
   sel.innerHTML = "";
   const first = document.createElement("option");
   first.value = "";
@@ -257,22 +241,13 @@ function renderActiveSessions(activeSessions, selectedId) {
 
 function renderStratumRows(stratum) {
   if (!stratum || !stratum.buckets) return '<tr><td colspan="4" class="muted">No data</td></tr>';
-  return stratum.buckets
-    .map((b) => {
-      const tag = b.lowSample
-        ? `<span class="low-tag${b.transitions === 0 ? " zero" : ""}">[low sample]</span>`
-        : "";
-      const hit = b.transitions > 0 ? fmtPct(b.hitRate) : "-";
-      const med = b.transitions > 0 ? fmtPct(b.medianRetention) : "-";
-      const tip = `Range: ${b.rangeLabel} | Sessions: ${b.uniqueSessions} | Hits: ${b.hits} | Partial: ${b.partials} | Miss: ${b.misses}`;
-      return `<tr title="${esc(tip)}">
-        <td>${esc(b.bucket)}</td>
-        <td>${fmt(b.transitions)}${tag}</td>
-        <td class="r">${hit}</td>
-        <td class="r">${med}</td>
-      </tr>`;
-    })
-    .join("");
+  return stratum.buckets.map((b) => {
+    const tag = b.lowSample ? `<span class="low-tag${b.transitions === 0 ? " zero" : ""}">[low sample]</span>` : "";
+    const hit = b.transitions > 0 ? fmtPct(b.hitRate) : "-";
+    const med = b.transitions > 0 ? fmtPct(b.medianRetention) : "-";
+    const tip = `Range: ${b.rangeLabel} | Sessions: ${b.uniqueSessions} | Hits: ${b.hits} | Partial: ${b.partials} | Miss: ${b.misses}`;
+    return `<tr title="${esc(tip)}"><td>${esc(b.bucket)}</td><td>${fmt(b.transitions)}${tag}</td><td class="r">${hit}</td><td class="r">${med}</td></tr>`;
+  }).join("");
 }
 
 function syncFilterOptions(selectEl, items, allLabel) {
@@ -294,7 +269,7 @@ function syncFilterOptions(selectEl, items, allLabel) {
 }
 
 function renderTtlCurve() {
-  el("ttlRefreshBtn").disabled = ttlLoading;
+  syncRefreshBtn();
   if (ttlLoading) {
     el("ttlSummary").textContent = "Scanning conversations via WAL snapshot...";
     return;
@@ -328,11 +303,7 @@ async function fetchTtlCurve(forceRefresh) {
     const res = await fetcher("/api/ttl-curve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        modelFilter: modelFilter && modelFilter !== "ALL" ? modelFilter : undefined,
-        workspaceFilter: workspaceFilter && workspaceFilter !== "ALL" ? workspaceFilter : undefined,
-        forceRefresh: Boolean(forceRefresh),
-      }),
+      body: JSON.stringify({ modelFilter: modelFilter && modelFilter !== "ALL" ? modelFilter : undefined, workspaceFilter: workspaceFilter && workspaceFilter !== "ALL" ? workspaceFilter : undefined, forceRefresh: Boolean(forceRefresh) }),
     });
     ttlData = await res.json();
     ttlLoaded = true;
@@ -354,16 +325,10 @@ function render() {
   const wsRoot = !isTtl && lastState ? lastState.workspaceRoot : null;
   const primaryModel = !isTtl && lastState ? lastState.primaryModel : null;
   if (wsRoot || primaryModel) {
-    wsBar.textContent = wsRoot && primaryModel
-      ? `Workspace: ${wsRoot} · ${primaryModel}`
-      : wsRoot ? `Workspace: ${wsRoot}` : `Model: ${primaryModel}`;
-    wsBar.title = wsRoot && primaryModel
-      ? `Workspace: ${wsRoot} | Primary Model: ${primaryModel}`
-      : wsRoot || primaryModel;
+    wsBar.textContent = wsRoot && primaryModel ? `Workspace: ${wsRoot} · ${primaryModel}` : wsRoot ? `Workspace: ${wsRoot}` : `Model: ${primaryModel}`;
+    wsBar.title = wsRoot && primaryModel ? `Workspace: ${wsRoot} | Primary Model: ${primaryModel}` : wsRoot || primaryModel;
     wsBar.classList.remove("hidden");
-  } else {
-    wsBar.classList.add("hidden");
-  }
+  } else { wsBar.classList.add("hidden"); }
   if (subagentsUi) subagentsUi.onState(lastState, activeTab);
   el("emptyBox").classList.toggle("hidden", isTtl || !!s);
   el("viewLive").classList.toggle("hidden", isTtl || !s || activeTab !== "live");
@@ -374,13 +339,13 @@ function render() {
     return;
   }
   if (!s) {
-    if (breakdownUi && lastState) breakdownUi.onSessionState(null, lastState.contextLimit);
-    if (hygieneUi) hygieneUi.onSessionState(null);
+    if (breakdownUi && lastState) breakdownUi.onSessionState(null, lastState.contextLimit, { preserveOpen: lastSameFamily });
+    if (hygieneUi) hygieneUi.onSessionState(null, { preserveOpen: lastSameFamily });
     return;
   }
 
-  if (breakdownUi) breakdownUi.onSessionState(s, lastState.contextLimit);
-  if (hygieneUi) hygieneUi.onSessionState(s);
+  if (breakdownUi) breakdownUi.onSessionState(s, lastState.contextLimit, { preserveOpen: lastSameFamily });
+  if (hygieneUi) hygieneUi.onSessionState(s, { preserveOpen: lastSameFamily });
 
   const z = zoneStyle(lastState.zone);
   const defaultLimit = Number(window.__DEFAULT_CONTEXT_LIMIT__) || 1_000_000;
@@ -430,60 +395,75 @@ function render() {
         .join("") ||
       `<tr><td colspan="6" class="muted">${eventsOnly ? "No non-normal events in this session" : "No turns"}</td></tr>`;
 
-    el("paretoBody").innerHTML =
-      (s.toolPareto || [])
-        .slice(0, 10)
-        .map(
-          (p) =>
-            `<tr><td title="${esc(p.toolName)}">${esc(p.toolName)}</td><td class="r">${p.calls}</td><td class="r">+${fmtK(p.attributedDeltaTokens)}</td><td class="r">${fmtK(p.quadraticTokenCost)}</td></tr>`,
-        )
-        .join("") || '<tr><td colspan="4" class="muted">No data</td></tr>';
+    el("paretoBody").innerHTML = (s.toolPareto || []).slice(0, 10)
+      .map((p) => `<tr><td title="${esc(p.toolName)}">${esc(p.toolName)}</td><td class="r">${p.calls}</td><td class="r">+${fmtK(p.attributedDeltaTokens)}</td><td class="r">${fmtK(p.quadraticTokenCost)}</td></tr>`)
+      .join("") || '<tr><td colspan="4" class="muted">No data</td></tr>';
 
-    const injs = s.topInjections || s.injections || [];
-    el("injBody").innerHTML =
-      injs
-        .slice(0, 10)
-        .map((j) => {
-          const rawT = String(j.target || j.toolName || "-");
-          const deltaVal = j.attributedDeltaTokens ?? j.deltaTokens ?? j.deltaInputTokens ?? 0;
-          return `<tr><td>${j.turnIdx ?? j.genIdx ?? "-"}</td><td title="${esc(rawT)}">${esc(toWorkspaceRelative(rawT, lastState.workspaceRoot))}</td><td class="r">+${fmtK(deltaVal)}</td><td class="r">${fmtK(j.quadraticTokenCost)}</td></tr>`;
-        })
-        .join("") || '<tr><td colspan="4" class="muted">No injections</td></tr>';
+    el("injBody").innerHTML = (s.topInjections || s.injections || []).slice(0, 10)
+      .map((j) => {
+        const rawT = String(j.target || j.toolName || "-");
+        const deltaVal = j.attributedDeltaTokens ?? j.deltaTokens ?? j.deltaInputTokens ?? 0;
+        return `<tr><td>${j.turnIdx ?? j.genIdx ?? "-"}</td><td title="${esc(rawT)}">${esc(toWorkspaceRelative(rawT, lastState.workspaceRoot))}</td><td class="r">+${fmtK(deltaVal)}</td><td class="r">${fmtK(j.quadraticTokenCost)}</td></tr>`;
+      }).join("") || '<tr><td colspan="4" class="muted">No injections</td></tr>';
+  }
+}
+
+async function refreshAll() {
+  if (refreshing) return;
+  if (activeTab === "ttl") {
+    if (ttlLoading) return;
+    refreshing = true;
+    syncRefreshBtn();
+    try { await fetchTtlCurve(true); } finally { refreshing = false; syncRefreshBtn(); }
+    return;
+  }
+  refreshing = true;
+  syncRefreshBtn();
+  try {
+    const tasks = [pollState()];
+    const refreshSub = Boolean(subagentsUi && subagentsUi.isOpen());
+    if (refreshSub) tasks.push(subagentsUi.refresh(true));
+    if (breakdownUi && breakdownUi.isOpen()) tasks.push(breakdownUi.refresh(true));
+    if (hygieneUi && hygieneUi.isOpen()) tasks.push(hygieneUi.refresh(true));
+    const results = await Promise.allSettled(tasks);
+    if (refreshSub && results[0].status === "fulfilled" && results[0].value && results[1] && results[1].status === "fulfilled" && results[1].value && lastState) {
+      subagentsUi.markRootSynced(lastState.rootSignature || "", Number(lastState.rootSubagentCount || 0));
+    }
+  } finally {
+    refreshing = false;
+    syncRefreshBtn();
   }
 }
 
 async function pollState() {
+  const seq = ++pollSeq;
   try {
-    let workspaceUris = [];
-    if (window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
-      workspaceUris = (await window.sidecar.getWorkspaceUris()) || [];
-    }
-    const activeConversationId = await detectActiveConversationId();
     const sc = window.sidecar;
+    const workspaceUris = sc && typeof sc.getWorkspaceUris === "function" ? (await sc.getWorkspaceUris()) || [] : [];
+    const activeConversationId = await detectActiveConversationId();
     const preloadProbe = !activeConversationId
-      ? {
-          href: window.location.href,
-          sidecarKeys: sc ? Object.keys(sc) : [],
-          agentKeys: sc && sc.agent ? Object.keys(sc.agent) : [],
-        }
+      ? { href: window.location.href, sidecarKeys: sc ? Object.keys(sc) : [], agentKeys: sc && sc.agent ? Object.keys(sc.agent) : [] }
       : undefined;
     const fetcher = sc && sc.fetch ? sc.fetch : window.fetch;
     const res = await fetcher("/api/state", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        conversationId: pinnedId || undefined,
-        activeConversationId,
-        workspaceUris,
-        preloadProbe,
-      }),
+      body: JSON.stringify({ conversationId: pinnedId || undefined, activeConversationId, workspaceUris, preloadProbe }),
     });
-    lastState = await res.json();
+    const nextState = await res.json();
+    if (seq !== pollSeq) return false;
+    const prevRootId = activeRootId;
+    const nextRootId = (nextState && nextState.rootConversationId) || "";
+    lastSameFamily = Boolean(prevRootId && nextRootId && prevRootId === nextRootId);
+    activeRootId = nextRootId;
+    lastState = nextState;
     syncSelector(lastState.recentSessions, lastState);
     el("statusDot").textContent = new Date().toLocaleTimeString();
     render();
+    return true;
   } catch {
-    el("statusDot").textContent = "error";
+    if (seq === pollSeq) el("statusDot").textContent = "error";
+    return false;
   }
 }
 
