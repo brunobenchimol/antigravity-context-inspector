@@ -27,10 +27,7 @@
   }
 
   function syncNotice() {
-    const notice = byId("sessionHygieneNotice");
-    const details = byId("sessionHygieneDetails");
-    if (!notice || !details) return;
-    notice.classList.toggle("hidden", !(details.open && stale && !loading));
+    if (ctx && typeof ctx.onStaleChange === "function") ctx.onStaleChange();
   }
 
   function renderAlertsSection(alerts) {
@@ -274,7 +271,6 @@
 
   function bind() {
     const details = byId("sessionHygieneDetails");
-    const noticeBtn = byId("sessionHygieneNoticeBtn");
     const body = byId("sessionHygieneBody");
     if (details) {
       details.addEventListener("toggle", () => {
@@ -285,14 +281,9 @@
         if (!loadedData || loadedConversationId !== activeSessionId || stale) {
           fetchHygiene(stale);
         } else {
+          syncNotice();
           renderBody();
         }
-      });
-    }
-    if (noticeBtn) {
-      noticeBtn.addEventListener("click", () => {
-        if (ctx && typeof ctx.onRefreshAll === "function") ctx.onRefreshAll();
-        else fetchHygiene(true);
       });
     }
     if (body) {
@@ -351,6 +342,10 @@
     isOpen() {
       const details = byId("sessionHygieneDetails");
       return Boolean(details && details.open && activeSessionId);
+    },
+    isStale() {
+      const details = byId("sessionHygieneDetails");
+      return Boolean(details && details.open && stale && !loading);
     },
     refresh(forceRefresh) {
       return fetchHygiene(forceRefresh);

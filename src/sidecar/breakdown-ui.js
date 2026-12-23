@@ -62,10 +62,7 @@
   }
 
   function syncNotice() {
-    const notice = byId("ctxBreakdownNotice");
-    const details = byId("ctxBreakdownDetails");
-    if (!notice || !details) return;
-    notice.classList.toggle("hidden", !(details.open && stale && !loading));
+    if (ctx && typeof ctx.onStaleChange === "function") ctx.onStaleChange();
   }
 
   function renderStackedBar(b, cap) {
@@ -274,7 +271,6 @@
 
   function bind() {
     const details = byId("ctxBreakdownDetails");
-    const noticeBtn = byId("ctxBreakdownNoticeBtn");
     const body = byId("ctxBreakdownBody");
     if (details) {
       details.addEventListener("toggle", () => {
@@ -289,14 +285,9 @@
         ) {
           fetchBreakdown(stale);
         } else {
+          syncNotice();
           renderBody();
         }
-      });
-    }
-    if (noticeBtn) {
-      noticeBtn.addEventListener("click", () => {
-        if (ctx && typeof ctx.onRefreshAll === "function") ctx.onRefreshAll();
-        else fetchBreakdown(true);
       });
     }
     if (body) {
@@ -356,6 +347,10 @@
     isOpen() {
       const details = byId("ctxBreakdownDetails");
       return Boolean(details && details.open && activeSessionId);
+    },
+    isStale() {
+      const details = byId("ctxBreakdownDetails");
+      return Boolean(details && details.open && stale && !loading);
     },
     refresh(forceRefresh) {
       return fetchBreakdown(forceRefresh);

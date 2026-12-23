@@ -73,10 +73,24 @@ function collapseAllAccordions() {
 
 function syncRefreshBtn() {
   const btn = el("globalRefreshBtn");
+  const label = el("globalRefreshLabel");
   if (!btn) return;
-  const busy = refreshing || (activeTab === "ttl" && ttlLoading);
+  const isTtl = activeTab === "ttl";
+  const busy = refreshing || (isTtl && ttlLoading);
+  const turnsStale = !isTtl && Boolean((breakdownUi && breakdownUi.isStale()) || (hygieneUi && hygieneUi.isStale()));
+  const subStale = !isTtl && Boolean(subagentsUi && subagentsUi.isStale());
+  const isStale = turnsStale || subStale;
   btn.disabled = busy;
   btn.setAttribute("aria-busy", busy ? "true" : "false");
+  btn.classList.toggle("is-stale", isStale && !busy);
+  if (label) {
+    label.textContent = turnsStale ? "↻ Refresh · New turns" : subStale ? "↻ Refresh · Updates" : "↻ Refresh";
+  }
+  btn.title = turnsStale
+    ? "New turns available — click to refresh active view and open accordions"
+    : subStale
+      ? "Subagent updates available — click to refresh active view and open accordions"
+      : "Refresh active view and open accordions";
 }
 
 function setTab(tab) {
@@ -109,6 +123,7 @@ const uiHelpers = {
   fmtPct,
   esc,
   onRefreshAll: () => refreshAll(),
+  onStaleChange: () => syncRefreshBtn(),
   onSelectConversation: (id) => {
     if (!id) return;
     pinnedId = id;

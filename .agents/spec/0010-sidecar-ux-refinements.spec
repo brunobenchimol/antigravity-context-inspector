@@ -31,7 +31,7 @@ Incluir no resumo Markdown logo abaixo da tabela da árvore o recorte exclusivo 
 * `**Somente Filhos:** **<X>** Fresh In, **<Y>** Cache Read`
 
 ### 2.3 Sidecar UI (`src/sidecar/index.html`, `src/sidecar/subagents-ui.js`)
-Reorganizar `.sub-rollup-grid` de 3 colunas para grade **2×2** (`grid-template-columns: repeat(2, minmax(0, 1fr))`) com os 4 cards na ordem:
+Reorganizar `.sub-rollup-grid` para grade responsiva **4×1** (`grid-template-columns: repeat(4, minmax(0, 1fr))`) com padding e tipografia compacta para evitar quebra de valores como `1.25M / 9.00M`, e fallback `@media (max-width: 560px)` para grade **2×2** (`repeat(2, minmax(0, 1fr))`) em painéis estreitos, mantendo os 4 cards na ordem:
 1. `Parent Peak`
 2. `Max Child Peak`
 3. `Subagents Fresh / Cache` (`childrenFreshInput` / `childrenCacheRead`)
@@ -39,15 +39,20 @@ Reorganizar `.sub-rollup-grid` de 3 colunas para grade **2×2** (`grid-template-
 
 ---
 
-## 3. Refinamento 2 — Botão Global Unificado `↻ Refresh`
+## 3. Refinamento 2 — Botão Global Unificado `↻ Refresh` (Sticky + Estado Stale)
 
-* Remover os botões `Refresh` internos dos accordions `Subagents`, `Context Breakdown` e `Session Hygiene` (`src/sidecar/subagents-ui.js`, `src/sidecar/breakdown-ui.js`, `src/sidecar/hygiene-ui.js`) e o botão `ttlRefreshBtn` da barra de filtros de `TTL Curve` (`src/sidecar/index.html`, `src/sidecar/client.js`).
-* Adicionar um único botão compacto **`↻ Refresh`** (`#globalRefreshBtn`) no cabeçalho superior ao lado da versão/relógio, mantendo o `<select>` com largura total no `AUX_PANE`.
-* Comportamento ao clicar em `#globalRefreshBtn` ou em qualquer aviso de atualização (`New turns available · Refresh` / `Updates available · Refresh`):
+* Remover os botões `Refresh` internos dos accordions `Subagents`, `Context Breakdown` e `Session Hygiene` (`src/sidecar/subagents-ui.js`, `src/sidecar/breakdown-ui.js`, `src/sidecar/hygiene-ui.js`), as faixas âmbar redundantes (`New turns available · Refresh` / `Updates available · Refresh`) dentro dos accordions e o botão `ttlRefreshBtn` da barra de filtros de `TTL Curve` (`src/sidecar/index.html`, `src/sidecar/client.js`).
+* Tornar a barra superior (abas + `#globalRefreshBtn` + versão/relógio) fixa no topo (`position: sticky; top: 0; z-index: 20`, fundo sólido e borda inferior sutil) para manter o botão sempre acessível durante o scroll.
+* Estilizar `#globalRefreshBtn` com destaque azul suave (borda azul definida, `font-weight: 600`, padding confortável) no estado normal e derivação de contraste com `--foreground` para Light/Dark mode.
+* **Estado stale unificado:** quando qualquer accordion aberto detectar novos dados (`isStale()`):
+  * O próprio `#globalRefreshBtn` muda para o estilo âmbar chamativo com indicador circular e rótulo **`↻ Refresh · New turns`** (se `Context Breakdown` ou `Session Hygiene` estiver stale) ou **`↻ Refresh · Updates`** (se apenas `Subagents` estiver stale).
+  * Em `TTL Curve`, mantém o estado normal azul.
+  * Ao clicar, executa `refreshAll` e retorna ao estado normal azul assim que os dados atualizarem (ou se o accordion stale for fechado).
+* Comportamento ao clicar em `#globalRefreshBtn`:
   * Em `Live` ou `Turns & AUC`: executa `pollState()` (`/api/state`) **em paralelo** com `refresh(true)` (`forceRefresh: true`) apenas nos accordions atualmente abertos (`Subagents`, `Context Breakdown`, `Session Hygiene`). Accordions fechados têm custo zero.
   * Em `TTL Curve`: dispara `fetchTtlCurve(true)`.
   * Previne chamadas concorrentes duplicadas (`refreshing` guard) e desabilita temporariamente `#globalRefreshBtn` enquanto atualiza.
-  * Se `Subagents` for atualizado com sucesso no mesmo lote `refreshAll` que `/api/state`, sincroniza `loadedRootSig` com a assinatura retornada pelo `/api/state` do mesmo lote para evitar falso-positivo de `Updates available · Refresh`.
+  * Se `Subagents` for atualizado com sucesso no mesmo lote `refreshAll` que `/api/state`, sincroniza `loadedRootSig` com a assinatura retornada pelo `/api/state` do mesmo lote para evitar falso-positivo de `Updates`.
 
 ---
 

@@ -38,10 +38,7 @@
   }
 
   function syncNotice() {
-    const notice = byId("subagentNotice");
-    const details = byId("subagentDetails");
-    if (!notice || !details) return;
-    notice.classList.toggle("hidden", !(details.open && stale && !loading));
+    if (ctx && typeof ctx.onStaleChange === "function") ctx.onStaleChange();
   }
 
   function renderRollup(r) {
@@ -50,11 +47,11 @@
     const chCache = Number(r.childrenCacheRead || 0);
     return `<div class="sub-rollup">
       <div class="sub-rollup-grid">
-        <div class="hyg-kv">
+        <div class="hyg-kv" title="${ctx.esc(`Parent Peak: ${ctx.fmt(r.parentPeakContextTokens)} tokens`)}">
           <span class="muted">Parent Peak</span>
           <span class="mono">${ctx.fmtK(r.parentPeakContextTokens)}</span>
         </div>
-        <div class="hyg-kv">
+        <div class="hyg-kv" title="${ctx.esc(`Max Child Peak: ${ctx.fmt(r.maxChildPeakContextTokens)} tokens`)}">
           <span class="muted">Max Child Peak</span>
           <span class="mono">${ctx.fmtK(r.maxChildPeakContextTokens)}</span>
         </div>
@@ -217,7 +214,6 @@
 
   function bind() {
     const details = byId("subagentDetails");
-    const noticeBtn = byId("subagentNoticeBtn");
     const body = byId("subagentBody");
     const focusWrap = byId("subagentFocusWrap");
     const parentBtn = byId("subagentParentBtn");
@@ -235,14 +231,9 @@
         if (!loadedData || loadedRootId !== rootId || stale) {
           fetchTree(stale);
         } else {
+          syncNotice();
           renderBody();
         }
-      });
-    }
-    if (noticeBtn) {
-      noticeBtn.addEventListener("click", () => {
-        if (ctx && typeof ctx.onRefreshAll === "function") ctx.onRefreshAll();
-        else fetchTree(true);
       });
     }
     if (focusWrap) {
@@ -363,6 +354,10 @@
     isOpen() {
       const details = byId("subagentDetails");
       return Boolean(details && details.open && rootId && rootSubCount > 0);
+    },
+    isStale() {
+      const details = byId("subagentDetails");
+      return Boolean(details && details.open && stale && !loading);
     },
     refresh(forceRefresh) {
       return fetchTree(forceRefresh);

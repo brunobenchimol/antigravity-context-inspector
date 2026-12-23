@@ -85,8 +85,13 @@
     .bd-details[open] > .bd-summary { background: color-mix(in srgb, var(--ci-accent) 12%, transparent); border-color: color-mix(in srgb, var(--ci-accent) 42%, transparent); }
     .bd-chev { display: inline-flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; color: color-mix(in srgb, var(--ci-accent) 65%, var(--ci-fg) 35%); transition: transform .15s ease; }
     .bd-details[open] > .bd-summary .bd-chev { transform: rotate(90deg); }
-    .bd-notice { margin-top: 8px; }
-    .bd-notice-btn { width: 100%; text-align: left; font-size: 11px; padding: 3px 7px; border-color: color-mix(in srgb, var(--ci-warn) 45%, transparent); color: var(--ci-warn); background: color-mix(in srgb, var(--ci-warn) 10%, transparent); }
+    .top-bar { position: sticky; top: 0; z-index: 20; margin: -12px -12px 0; padding: 10px 12px 8px; background: var(--ci-bg); border-bottom: 1px solid var(--ci-border); flex-wrap: wrap; }
+    .refresh-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--ci-accent) 50%, transparent); background: color-mix(in srgb, var(--ci-accent) 13%, transparent); color: color-mix(in srgb, var(--ci-accent) 82%, var(--ci-fg) 18%); transition: background .15s ease, border-color .15s ease, color .15s ease; }
+    .refresh-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ci-accent) 22%, transparent); border-color: color-mix(in srgb, var(--ci-accent) 72%, transparent); }
+    .refresh-dot { display: none; width: 6px; height: 6px; border-radius: 999px; background: var(--ci-warn); flex-shrink: 0; }
+    .refresh-btn.is-stale { border-color: color-mix(in srgb, var(--ci-warn) 72%, transparent); background: color-mix(in srgb, var(--ci-warn) 16%, transparent); color: color-mix(in srgb, var(--ci-warn) 78%, var(--ci-fg) 22%); }
+    .refresh-btn.is-stale:hover:not(:disabled) { background: color-mix(in srgb, var(--ci-warn) 25%, transparent); border-color: var(--ci-warn); }
+    .refresh-btn.is-stale .refresh-dot { display: inline-block; }
     .bd-body { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; font-size: 11px; }
     .bd-bar { display: flex; height: 6px; width: 100%; background: var(--ci-track); border-radius: 999px; overflow: hidden; gap: 1px; }
     .bd-seg { height: 100%; min-width: 2px; }
@@ -113,7 +118,11 @@
     .sub-badge { text-transform: none; letter-spacing: 0; font-weight: 600; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sub-panel { margin-top: 6px; background: var(--ci-panel); border: 1px solid var(--ci-border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 11px; }
     .sub-rollup { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--ci-border); }
-    .sub-rollup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .sub-rollup-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+    .sub-rollup-grid .hyg-kv { padding: 4px 6px; gap: 1px; }
+    .sub-rollup-grid .hyg-kv > .muted { font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sub-rollup-grid .hyg-kv > .mono { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    @media (max-width: 560px) { .sub-rollup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .sub-list { display: flex; flex-direction: column; gap: 3px; }
     .sub-node { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 4px 6px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
     .sub-node:hover { background: var(--ci-hover); }
@@ -129,14 +138,14 @@
   </style>
 </head>
 <body class="col">
-  <div class="row between" style="flex-wrap:wrap;">
+  <div class="row between top-bar">
     <div class="tabs">
       <button id="tabLive" class="tab active" type="button">Live</button>
       <button id="tabTurns" class="tab" type="button">Turns &amp; AUC</button>
       <button id="tabTtl" class="tab" type="button">TTL Curve</button>
     </div>
     <div class="row muted mono" style="gap:6px;font-size:11px;flex-shrink:0;">
-      <button id="globalRefreshBtn" type="button" class="bd-btn nowrap" title="Refresh active view and open accordions">↻ Refresh</button>
+      <button id="globalRefreshBtn" type="button" class="refresh-btn" title="Refresh active view and open accordions"><span class="refresh-dot" aria-hidden="true"></span><span id="globalRefreshLabel">↻ Refresh</span></button>
       <span id="appVersion" title="Plugin version"><!--__APP_VERSION__--></span>
       <span id="statusDot" title="Last telemetry poll timestamp">...</span>
     </div>
@@ -163,9 +172,6 @@
         </span>
       </summary>
       <div class="sub-panel">
-        <div id="subagentNotice" class="bd-notice hidden" style="margin-top:0;">
-          <button id="subagentNoticeBtn" type="button" class="bd-notice-btn" title="New subagent or parent activity detected since last snapshot. Click to recompute.">Updates available · Refresh</button>
-        </div>
         <div id="subagentBody" class="bd-body" style="margin-top:0;"></div>
       </div>
     </details>
@@ -189,9 +195,6 @@
           <span class="bd-chev" aria-hidden="true">▸</span>
           <span>Context Breakdown</span>
         </summary>
-        <div id="ctxBreakdownNotice" class="bd-notice hidden">
-          <button id="ctxBreakdownNoticeBtn" type="button" class="bd-notice-btn" title="New turns detected since last snapshot breakdown. Click to recompute.">New turns available · Refresh</button>
-        </div>
         <div id="ctxBreakdownBody" class="bd-body"></div>
       </details>
     </div>
@@ -251,9 +254,6 @@
           <span class="bd-chev" aria-hidden="true">▸</span>
           <span>Session Hygiene</span>
         </summary>
-        <div id="sessionHygieneNotice" class="bd-notice hidden">
-          <button id="sessionHygieneNoticeBtn" type="button" class="bd-notice-btn" title="New turns detected since last hygiene snapshot. Click to recompute.">New turns available · Refresh</button>
-        </div>
         <div id="sessionHygieneBody" class="bd-body"></div>
       </details>
     </div>
