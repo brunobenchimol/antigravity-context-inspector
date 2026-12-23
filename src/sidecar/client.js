@@ -59,38 +59,14 @@ let activeRootId = "";
 let lastSameFamily = false;
 let lastState = null;
 let pollSeq = 0;
-let refreshing = false;
 let ttlLoaded = false;
 let ttlLoading = false;
 let ttlData = null;
 let ttlError = "";
+let refreshController = null;
 
 function collapseAllAccordions() {
-  if (breakdownUi) breakdownUi.collapse();
-  if (hygieneUi) hygieneUi.collapse();
-  if (subagentsUi) subagentsUi.collapse();
-}
-
-function syncRefreshBtn() {
-  const btn = el("globalRefreshBtn");
-  const label = el("globalRefreshLabel");
-  if (!btn) return;
-  const isTtl = activeTab === "ttl";
-  const busy = refreshing || (isTtl && ttlLoading);
-  const turnsStale = !isTtl && Boolean((breakdownUi && breakdownUi.isStale()) || (hygieneUi && hygieneUi.isStale()));
-  const subStale = !isTtl && Boolean(subagentsUi && subagentsUi.isStale());
-  const isStale = turnsStale || subStale;
-  btn.disabled = busy;
-  btn.setAttribute("aria-busy", busy ? "true" : "false");
-  btn.classList.toggle("is-stale", isStale && !busy);
-  if (label) {
-    label.textContent = turnsStale ? "↻ Refresh · New turns" : subStale ? "↻ Refresh · Updates" : "↻ Refresh";
-  }
-  btn.title = turnsStale
-    ? "New turns available — click to refresh active view and open accordions"
-    : subStale
-      ? "Subagent updates available — click to refresh active view and open accordions"
-      : "Refresh active view and open accordions";
+  for (const ui of [breakdownUi, hygieneUi, subagentsUi]) if (ui) ui.collapse();
 }
 
 function setTab(tab) {
@@ -99,7 +75,7 @@ function setTab(tab) {
   el("tabTurns").classList.toggle("active", tab === "turns");
   el("tabTtl").classList.toggle("active", tab === "ttl");
   render();
-  syncRefreshBtn();
+  if (refreshController) refreshController.sync();
   if (tab === "ttl" && !ttlLoaded && !ttlLoading) fetchTtlCurve(false);
 }
 
@@ -108,34 +84,26 @@ el("tabTurns").addEventListener("click", () => setTab("turns"));
 el("tabTtl").addEventListener("click", () => setTab("ttl"));
 el("btnTurnsLast12").addEventListener("click", () => { turnsMode = "last12"; render(); });
 el("btnTurnsEvents").addEventListener("click", () => { turnsMode = "events"; render(); });
-el("globalRefreshBtn").addEventListener("click", () => refreshAll());
-let breakdownUi = null;
-let hygieneUi = null;
-let subagentsUi = null;
+const breakdownUi = window.ContextBreakdownUI || null;
+const hygieneUi = window.SessionHygieneUI || null;
+const subagentsUi = window.SubagentTreeUI || null;
 
 const uiHelpers = {
-  getFetcher: () => {
-    const sc = window.sidecar;
-    return sc && sc.fetch ? sc.fetch : window.fetch;
-  },
-  fmt,
-  fmtK,
-  fmtPct,
-  esc,
-  onRefreshAll: () => refreshAll(),
-  onStaleChange: () => syncRefreshBtn(),
-  onSelectConversation: (id) => {
-    if (!id) return;
-    pinnedId = id;
-    pollState();
-  },
+  getFetcher: () => (window.sidecar && window.sidecar.fetch) || window.fetch,
+  fmt, fmtK, fmtPct, esc,
+  onRefreshAll: () => (refreshController ? refreshController.refreshAll({ force: true }) : Promise.resolve()),
+  onStaleChange: () => { if (refreshController) refreshController.sync(); },
+  onSelectConversation: (id) => { if (!id) return; pinnedId = id; pollState(); },
 };
-breakdownUi = window.ContextBreakdownUI || null;
-if (breakdownUi) { breakdownUi.init(uiHelpers); breakdownUi.bind(); }
-hygieneUi = window.SessionHygieneUI || null;
-if (hygieneUi) { hygieneUi.init(uiHelpers); hygieneUi.bind(); }
-subagentsUi = window.SubagentTreeUI || null;
-if (subagentsUi) { subagentsUi.init(uiHelpers); subagentsUi.bind(); }
+for (const ui of [breakdownUi, hygieneUi, subagentsUi]) { if (ui) { ui.init(uiHelpers); ui.bind(); } }
+if (window.RefreshController) {
+  refreshController = window.RefreshController.create({
+    getActiveTab: () => activeTab, isTtlLoading: () => ttlLoading, pollState, fetchTtlCurve,
+    getPanels: () => ({ breakdown: breakdownUi, hygiene: hygieneUi, subagents: subagentsUi }),
+    getLastState: () => lastState,
+  });
+  refreshController.bind();
+}
 
 el("sessionSelect").addEventListener("change", (e) => {
   pinnedId = e.target.value;
@@ -284,7 +252,7 @@ function syncFilterOptions(selectEl, items, allLabel) {
 }
 
 function renderTtlCurve() {
-  syncRefreshBtn();
+  if (refreshController) refreshController.sync();
   if (ttlLoading) {
     el("ttlSummary").textContent = "Scanning conversations via WAL snapshot...";
     return;
@@ -420,33 +388,6 @@ function render() {
         const deltaVal = j.attributedDeltaTokens ?? j.deltaTokens ?? j.deltaInputTokens ?? 0;
         return `<tr><td>${j.turnIdx ?? j.genIdx ?? "-"}</td><td title="${esc(rawT)}">${esc(toWorkspaceRelative(rawT, lastState.workspaceRoot))}</td><td class="r">+${fmtK(deltaVal)}</td><td class="r">${fmtK(j.quadraticTokenCost)}</td></tr>`;
       }).join("") || '<tr><td colspan="4" class="muted">No injections</td></tr>';
-  }
-}
-
-async function refreshAll() {
-  if (refreshing) return;
-  if (activeTab === "ttl") {
-    if (ttlLoading) return;
-    refreshing = true;
-    syncRefreshBtn();
-    try { await fetchTtlCurve(true); } finally { refreshing = false; syncRefreshBtn(); }
-    return;
-  }
-  refreshing = true;
-  syncRefreshBtn();
-  try {
-    const tasks = [pollState()];
-    const refreshSub = Boolean(subagentsUi && subagentsUi.isOpen());
-    if (refreshSub) tasks.push(subagentsUi.refresh(true));
-    if (breakdownUi && breakdownUi.isOpen()) tasks.push(breakdownUi.refresh(true));
-    if (hygieneUi && hygieneUi.isOpen()) tasks.push(hygieneUi.refresh(true));
-    const results = await Promise.allSettled(tasks);
-    if (refreshSub && results[0].status === "fulfilled" && results[0].value && results[1] && results[1].status === "fulfilled" && results[1].value && lastState) {
-      subagentsUi.markRootSynced(lastState.rootSignature || "", Number(lastState.rootSubagentCount || 0));
-    }
-  } finally {
-    refreshing = false;
-    syncRefreshBtn();
   }
 }
 

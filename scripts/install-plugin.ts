@@ -219,6 +219,10 @@ async function run(): Promise<void> {
     join(distSidecarDir, "subagents-ui.js"),
   );
   copyFileSync(
+    join(process.cwd(), "src", "sidecar", "refresh-controller.js"),
+    join(distSidecarDir, "refresh-controller.js"),
+  );
+  copyFileSync(
     join(process.cwd(), "src", "sidecar", "client.js"),
     join(distSidecarDir, "client.js"),
   );
@@ -297,6 +301,10 @@ async function run(): Promise<void> {
     copyFileSync(join(distSidecarDir, "breakdown-ui.js"), join(targetSidecarDir, "breakdown-ui.js"));
     copyFileSync(join(distSidecarDir, "hygiene-ui.js"), join(targetSidecarDir, "hygiene-ui.js"));
     copyFileSync(join(distSidecarDir, "subagents-ui.js"), join(targetSidecarDir, "subagents-ui.js"));
+    copyFileSync(
+      join(distSidecarDir, "refresh-controller.js"),
+      join(targetSidecarDir, "refresh-controller.js"),
+    );
     copyFileSync(join(distSidecarDir, "client.js"), join(targetSidecarDir, "client.js"));
     copyFileSync(join(distAssetsDir, "logo.svg"), join(targetAssetsDir, "logo.svg"));
 

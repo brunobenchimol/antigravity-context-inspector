@@ -52,6 +52,10 @@ app.page("/", () => {
   const breakdownJs = readFileSync(new URL("./breakdown-ui.js", import.meta.url), "utf8");
   const hygieneJs = readFileSync(new URL("./hygiene-ui.js", import.meta.url), "utf8");
   const subagentsJs = readFileSync(new URL("./subagents-ui.js", import.meta.url), "utf8");
+  const refreshControllerJs = readFileSync(
+    new URL("./refresh-controller.js", import.meta.url),
+    "utf8",
+  );
   const clientJs = readFileSync(new URL("./client.js", import.meta.url), "utf8");
   const versionLabel = sidecarVersion ? `v${sidecarVersion} ·` : "";
   return html
@@ -63,6 +67,10 @@ app.page("/", () => {
     )
     .replace('<script src="/hygiene-ui.js"></script>', () => `<script>\n${hygieneJs}\n</script>`)
     .replace('<script src="/subagents-ui.js"></script>', () => `<script>\n${subagentsJs}\n</script>`)
+    .replace(
+      '<script src="/refresh-controller.js"></script>',
+      () => `<script>\n${refreshControllerJs}\n</script>`,
+    )
     .replace('<script src="/client.js"></script>', () => `<script>\n${clientJs}\n</script>`);
 });
 
@@ -74,6 +82,9 @@ app.page("/hygiene-ui.js", () =>
 );
 app.page("/subagents-ui.js", () =>
   readFileSync(new URL("./subagents-ui.js", import.meta.url), "utf8"),
+);
+app.page("/refresh-controller.js", () =>
+  readFileSync(new URL("./refresh-controller.js", import.meta.url), "utf8"),
 );
 app.page("/client.js", () => readFileSync(new URL("./client.js", import.meta.url), "utf8"));
 

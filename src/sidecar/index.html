@@ -92,6 +92,12 @@
     .refresh-btn.is-stale { border-color: color-mix(in srgb, var(--ci-warn) 72%, transparent); background: color-mix(in srgb, var(--ci-warn) 16%, transparent); color: color-mix(in srgb, var(--ci-warn) 78%, var(--ci-fg) 22%); }
     .refresh-btn.is-stale:hover:not(:disabled) { background: color-mix(in srgb, var(--ci-warn) 25%, transparent); border-color: var(--ci-warn); }
     .refresh-btn.is-stale .refresh-dot { display: inline-block; }
+    .auto-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 11px; font-weight: 500; line-height: 1.2; white-space: nowrap; border-radius: 999px; border: 1px solid var(--ci-border); background: transparent; color: var(--ci-muted); transition: background .15s ease, border-color .15s ease, color .15s ease; }
+    .auto-toggle:hover { background: var(--ci-hover); color: var(--ci-fg); }
+    .auto-toggle:focus-visible { outline: 2px solid var(--ci-accent); outline-offset: 2px; }
+    .auto-dot { width: 5px; height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--ci-fg) 35%, transparent); flex-shrink: 0; }
+    .auto-toggle.is-on { border-color: color-mix(in srgb, var(--ci-ok) 45%, transparent); background: color-mix(in srgb, var(--ci-ok) 12%, transparent); color: color-mix(in srgb, var(--ci-ok) 75%, var(--ci-fg) 25%); }
+    .auto-toggle.is-on .auto-dot { background: var(--ci-ok); }
     .bd-body { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; font-size: 11px; }
     .bd-bar { display: flex; height: 6px; width: 100%; background: var(--ci-track); border-radius: 999px; overflow: hidden; gap: 1px; }
     .bd-seg { height: 100%; min-width: 2px; }
@@ -146,6 +152,7 @@
     </div>
     <div class="row muted mono" style="gap:6px;font-size:11px;flex-shrink:0;">
       <button id="globalRefreshBtn" type="button" class="refresh-btn" title="Refresh active view and open accordions"><span class="refresh-dot" aria-hidden="true"></span><span id="globalRefreshLabel">↻ Refresh</span></button>
+      <button id="autoRefreshToggle" type="button" class="auto-toggle is-on" aria-pressed="true" title="Auto-refresh open panels 30s after updates"><span class="auto-dot" aria-hidden="true"></span><span>Auto</span></button>
       <span id="appVersion" title="Plugin version"><!--__APP_VERSION__--></span>
       <span id="statusDot" title="Last telemetry poll timestamp">...</span>
     </div>
@@ -341,6 +348,7 @@
   <script src="/breakdown-ui.js"></script>
   <script src="/hygiene-ui.js"></script>
   <script src="/subagents-ui.js"></script>
+  <script src="/refresh-controller.js"></script>
   <script src="/client.js"></script>
 </body>
 </html>
