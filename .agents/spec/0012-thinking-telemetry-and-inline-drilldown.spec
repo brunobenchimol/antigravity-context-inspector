@@ -52,7 +52,7 @@ Especificação SDD para:
     * `totalOutput > 0`: `Output: 32.9k (Thk 18.6k · 57% | Rep 14.3k)` com tooltip completo (`Output: 32,872 (Thinking: 18,592 · 56.6% | Reply: 14,280)`).
     * `totalOutput === 0`: `Output: 0`.
 * **Aba `Turns & AUC` (`src/sidecar/index.html`, `src/sidecar/client.js`):**
-  * Adiciona coluna compacta **`Out`** na tabela de turnos (`2.4k · 68%` ou `—` quando `0`, com tooltip `Output: 2,400 (Thinking: 1,632 | Reply: 768)`), ajustando o `<colgroup>` para manter legibilidade em painéis estreitos.
+  * Separa **`Out`** (`3.3k`, `545`, ou `—` quando `0`; tooltip do cabeçalho `Total output tokens (Thinking + Reply)`) e **`Thk %`** (`52%`, `71%`, ou `—` quando `0`; tooltip do cabeçalho `Thinking share of output tokens`) em duas colunas alinhadas à direita, ambas exibindo o tooltip completo por linha (`Output: 3,338 (Thinking: 1,740 | Reply: 1,598)`), com `<colgroup>` rebalanceado (`5% / 21% / 18% / 11% / 11% / 12% / 11% / 11%`) para preservar `Time`, `Δ`, `Out` e `Thk %` sem truncamento.
 * **Accordion `Subagents` (`src/sidecar/subagents-ui.js`):**
   * Mantém a grade `.sub-rollup-grid` 4×1 intacta.
   * Na linha de metadados (`MCP · Writes · Err`), acrescenta recorte compacto de saída (ex.: `Sub Out: 42.1k (64% thk)` ou `Out: 0` quando zero) com tooltip detalhando `Children` e `Combined` (`Output / Thinking / Reply`).

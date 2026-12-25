@@ -387,14 +387,15 @@ function render() {
           const tOut = Number(t.totalOutputTokens || 0);
           const tThk = Number(t.thinkingTokens || 0);
           const tRep = Number(t.replyTokens || 0);
-          const outText = tOut > 0 ? `${fmtK(tOut)} · ${Math.round((tThk / tOut) * 100)}%` : "—";
+          const outText = tOut > 0 ? fmtK(tOut) : "—";
+          const thkText = tOut > 0 ? `${Math.round((tThk / tOut) * 100)}%` : "—";
           const outTip = tOut > 0
             ? `Output: ${fmt(tOut)} (Thinking: ${fmt(tThk)} | Reply: ${fmt(tRep)})`
             : "Output: 0";
-          return `<tr><td>${t.genIdx}</td><td class="mono nowrap"${timeTitle}>${time.text}</td><td title="${esc(t.event)}">${esc(t.event)}</td><td class="r">${fmtK(t.freshInputTokens)}</td><td class="r">${fmtK(t.cacheReadTokens)}</td><td class="r">${sign}${fmtK(t.deltaInputTokens)}</td><td class="r nowrap" title="${esc(outTip)}">${outText}</td></tr>`;
+          return `<tr><td>${t.genIdx}</td><td class="mono nowrap"${timeTitle}>${time.text}</td><td title="${esc(t.event)}">${esc(t.event)}</td><td class="r">${fmtK(t.freshInputTokens)}</td><td class="r">${fmtK(t.cacheReadTokens)}</td><td class="r">${sign}${fmtK(t.deltaInputTokens)}</td><td class="r nowrap" title="${esc(outTip)}">${outText}</td><td class="r nowrap" title="${esc(outTip)}">${thkText}</td></tr>`;
         })
         .join("") ||
-      `<tr><td colspan="7" class="muted">${eventsOnly ? "No non-normal events in this session" : "No turns"}</td></tr>`;
+      `<tr><td colspan="8" class="muted">${eventsOnly ? "No non-normal events in this session" : "No turns"}</td></tr>`;
 
     el("paretoBody").innerHTML = (s.toolPareto || []).slice(0, 10)
       .map((p) => `<tr><td title="${esc(p.toolName)}">${esc(p.toolName)}</td><td class="r">${p.calls}</td><td class="r">+${fmtK(p.attributedDeltaTokens)}</td><td class="r">${fmtK(p.quadraticTokenCost)}</td></tr>`)
