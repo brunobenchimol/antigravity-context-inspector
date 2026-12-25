@@ -90,7 +90,7 @@
         const commitNote = g.gitCommitCalls > 0 ? ` | git commit: ${g.gitCommitCalls}` : "";
         const rowTip = `${g.subcategory} (${g.primaryBucket}) | ${g.calls} calls (${g.sharePct.toFixed(1)}%) | ${g.errors} err${commitNote} | ${g.sample}`;
         return `<tr title="${ctx.esc(rowTip)}">
-          <td class="mono">${ctx.esc(g.subcategory)}</td>
+          <td class="mono nowrap">${ctx.esc(g.subcategory)}</td>
           <td class="r nowrap">${ctx.fmt(g.calls)}</td>
           <td class="r nowrap">${g.sharePct.toFixed(1)}%</td>
           <td class="r nowrap ${errCls}">${ctx.fmt(g.errors)}</td>
@@ -112,7 +112,7 @@
           const tip = `${tLabel} · ${ev.subcategory} (${ev.bucket}) · ${stText} | ${ev.compactCommand}`;
           return `<tr title="${ctx.esc(tip)}">
             <td class="mono nowrap">${tLabel}</td>
-            <td class="mono">${ctx.esc(ev.subcategory)}</td>
+            <td class="mono nowrap">${ctx.esc(ev.subcategory)}</td>
             <td class="mono nowrap ${stCls}">${stText}</td>
             <td class="mono" title="${ctx.esc(ev.compactCommand)}">${ctx.esc(ev.compactCommand)}</td>
           </tr>`;
@@ -124,8 +124,8 @@
           <span class="mono muted">${shown.length}${moreCount > 0 ? ` / ${events.length}` : ""}</span>
         </div>
         <table>
-          <colgroup><col style="width:36px;" /><col style="width:116px;" /><col style="width:42px;" /><col style="width:auto;" /></colgroup>
-          <thead><tr><th>T#</th><th>Subcategory</th><th>Status</th><th>Command</th></tr></thead>
+          <colgroup><col style="width:36px;" /><col style="width:156px;" /><col style="width:42px;" /><col style="width:auto;" /></colgroup>
+          <thead><tr><th>T#</th><th class="nowrap">Subcategory</th><th>Status</th><th>Command</th></tr></thead>
           <tbody class="mono">${detailRows}</tbody>
         </table>
         ${moreCount > 0 ? `<div class="muted" style="margin-top:4px;font-size:10.5px;">+${moreCount} more inline command(s) not shown</div>` : ""}`;
@@ -136,8 +136,8 @@
     return `<div class="mine-inline-panel">
       <div class="hyg-subhdr muted" style="margin-top:0;">GROUP BY Subcategory</div>
       <table>
-        <colgroup><col style="width:116px;" /><col style="width:40px;" /><col style="width:44px;" /><col style="width:34px;" /><col style="width:${refWidth};" /><col style="width:auto;" /></colgroup>
-        <thead><tr><th>Subcategory</th><th class="r">Calls</th><th class="r">%</th><th class="r">Err</th><th class="r">${refHeader}</th><th>Sample</th></tr></thead>
+        <colgroup><col style="width:156px;" /><col style="width:40px;" /><col style="width:44px;" /><col style="width:34px;" /><col style="width:${refWidth};" /><col style="width:auto;" /></colgroup>
+        <thead><tr><th class="nowrap">Subcategory</th><th class="r">Calls</th><th class="r">%</th><th class="r">Err</th><th class="r">${refHeader}</th><th>Sample</th></tr></thead>
         <tbody class="mono">${groupRows}</tbody>
       </table>
       ${detailHtml}
@@ -175,8 +175,8 @@
       .join("");
 
     const colgroup = isCurrent
-      ? '<colgroup><col style="width:auto;" /><col style="width:44px;" /><col style="width:38px;" /><col style="width:54px;" /><col style="width:58px;" /></colgroup>'
-      : '<colgroup><col style="width:auto;" /><col style="width:40px;" /><col style="width:44px;" /><col style="width:38px;" /><col style="width:54px;" /><col style="width:58px;" /></colgroup>';
+      ? '<colgroup><col style="width:auto;" /><col style="width:44px;" /><col style="width:38px;" /><col style="width:70px;" /><col style="width:58px;" /></colgroup>'
+      : '<colgroup><col style="width:auto;" /><col style="width:40px;" /><col style="width:44px;" /><col style="width:38px;" /><col style="width:70px;" /><col style="width:58px;" /></colgroup>';
     const sessTh = isCurrent ? "" : '<th class="r nowrap">Sess</th>';
 
     const chainsHtml =
@@ -251,7 +251,7 @@
         const tip = `${s.conversationId} | ${s.title} | Workspace: ${s.workspaceLabel} | Profile: ${s.profile} | Model: ${s.primaryModel || "—"} | Turns: ${s.turns} | Context: ${ctx.fmt(s.currentContextTokens)} | Unique: ${s.uniqueReadsCount} (~${ctx.fmt(s.uniqueReadsTokens)}) | Dup: ${s.duplicateReadsCount} (~${ctx.fmt(s.duplicateReadsTokens)})${topDupNote} | Click to open in Turns & AUC`;
         return `<tr class="active-row" data-mine-session-id="${ctx.esc(s.conversationId)}" title="${ctx.esc(tip)}">
           <td>${ctx.esc(prefix + label)}</td>
-          <td class="mono muted" title="${ctx.esc(s.primaryModel || "—")}">${ctx.esc(abbreviateModel(s.primaryModel))}</td>
+          <td class="mono muted nowrap" title="${ctx.esc(s.primaryModel || "—")}">${ctx.esc(abbreviateModel(s.primaryModel))}</td>
           <td class="r nowrap">${ctx.fmt(s.turns)}</td>
           <td class="r nowrap">${ctx.fmtK(s.currentContextTokens)}</td>
           <td class="r nowrap ${dupCls}">${ctx.esc(readsText)}</td>
@@ -267,8 +267,8 @@
       ${
         scores.length > 0
           ? `<table style="margin-top:6px;">
-              <colgroup><col style="width:auto;" /><col style="width:74px;" /><col style="width:32px;" /><col style="width:54px;" /><col style="width:108px;" /></colgroup>
-              <thead><tr><th>Session</th><th>Model</th><th class="r nowrap">T</th><th class="r nowrap">Ctx</th><th class="r nowrap tip" title="Unique reads / Duplicate reads (and wasted duplicate tokens)">Uniq / Dup</th></tr></thead>
+              <colgroup><col style="width:auto;" /><col style="width:114px;" /><col style="width:32px;" /><col style="width:54px;" /><col style="width:108px;" /></colgroup>
+              <thead><tr><th>Session</th><th class="nowrap">Model</th><th class="r nowrap">T</th><th class="r nowrap">Ctx</th><th class="r nowrap tip" title="Unique reads / Duplicate reads (and wasted duplicate tokens)">Uniq / Dup</th></tr></thead>
               <tbody class="mono">${rows}</tbody>
             </table>`
           : '<div class="muted" style="margin-top:6px;">No sessions matched the selected filters.</div>'
