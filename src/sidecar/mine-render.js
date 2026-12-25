@@ -267,7 +267,7 @@
       ${
         scores.length > 0
           ? `<table style="margin-top:6px;">
-              <colgroup><col style="width:auto;" /><col style="width:114px;" /><col style="width:32px;" /><col style="width:54px;" /><col style="width:108px;" /></colgroup>
+              <colgroup><col style="width:auto;" /><col style="width:114px;" /><col style="width:32px;" /><col style="width:54px;" /><col style="width:128px;" /></colgroup>
               <thead><tr><th>Session</th><th class="nowrap">Model</th><th class="r nowrap">T</th><th class="r nowrap">Ctx</th><th class="r nowrap tip" title="Unique reads / Duplicate reads (and wasted duplicate tokens)">Uniq / Dup</th></tr></thead>
               <tbody class="mono">${rows}</tbody>
             </table>`
