@@ -1,5 +1,4 @@
 import type { SessionAnalysis } from "./analyzer.ts";
-import { buildStepAttributionMap } from "./mine-attribution.ts";
 import { normalizeCommandLine } from "./mine-command.ts";
 import type { ToolStepRecord } from "./steps.ts";
 
@@ -232,7 +231,12 @@ export function compactInlineCommand(rawCmd: string, maxLen = DEFAULT_MAX_COMPAC
 export function extractInlineScriptEvents(input: ExtractInlineScriptEventsInput): InlineScriptEvent[] {
   const { sessionId, analysis, toolSteps } = input;
   const wsRoots = input.workspaceUris ? [...input.workspaceUris] : [];
-  const stepAttr = buildStepAttributionMap(analysis);
+  const injectionTurnByStepIdx = new Map<number, number>();
+  for (const t of analysis.turns) {
+    for (const pt of t.precedingTools) {
+      injectionTurnByStepIdx.set(pt.stepIdx, t.genIdx);
+    }
+  }
   const sortedSteps = [...toolSteps].sort((a, b) => a.stepIdx - b.stepIdx);
   const events: InlineScriptEvent[] = [];
 
@@ -244,7 +248,7 @@ export function extractInlineScriptEvents(input: ExtractInlineScriptEventsInput)
 
     const isError = s.isError ?? (s.hasError || s.status === 4 || s.status === 7);
     const { subcategory, hasGitCommit } = classifyInlineScriptSubcategory(rawCmd, bucket);
-    const turnIndex = s.genIdxRef ?? stepAttr.get(s.stepIdx)?.turnIndex ?? null;
+    const turnIndex = injectionTurnByStepIdx.get(s.stepIdx) ?? null;
 
     events.push({
       sessionId,

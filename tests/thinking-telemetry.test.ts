@@ -218,4 +218,44 @@ describe("thinking vs reply telemetry (SPEC 0012 Bloco A)", () => {
     expect(solo.rollup.combinedThinking).toBe(18_592);
     expect(solo.rollup.combinedReply).toBe(14_280);
   });
+
+  test("sanitizes multiline and pipe targets in Top 10 Maiores Injeções Markdown table", () => {
+    const analysis = analyzeSession(
+      { conversationId: "b7ee8337-test", title: "Multiline Target", lastModifiedTime: "2026-12-25T12:00:00Z" },
+      [
+        makeTurn({ genIdx: 0, freshInputTokens: 20_000, cacheReadTokens: 0, thinkingTokens: 100, replyTokens: 100 }),
+        makeTurn({ genIdx: 1, freshInputTokens: 5_000, cacheReadTokens: 20_000, thinkingTokens: 100, replyTokens: 100 }),
+      ],
+      [
+        {
+          stepIdx: 1,
+          stepType: 132,
+          status: 3,
+          hasError: false,
+          isError: false,
+          callId: "c1",
+          toolName: "run_command",
+          target: "$probes = @(\r\n  'a' | Select-Object,\n  'b'\n)",
+          commandLine: "$probes = @(\r\n  'a' | Select-Object,\n  'b'\n)",
+          argsBytes: 50,
+          resultBytes: 1_024,
+          payloadBytes: 1_100,
+          spilledToDisk: false,
+          createdAtMs: 1_000,
+          completedAtMs: 2_000,
+          genIdxRef: 0,
+        },
+      ],
+    );
+
+    const md = formatSessionInspectMd(analysis);
+    const injSection = md.split("## Top 10 Maiores Injeções (Área sob a Curva)")[1]!.split("## Eventos Relevantes")[0]!;
+    const dataRows = injSection
+      .trim()
+      .split("\n")
+      .filter((line) => line.startsWith("| 1 |"));
+    expect(dataRows).toHaveLength(1);
+    expect(dataRows[0]).toContain("`$probes = @( ↵ 'a' \\| Select-Object, ↵ 'b' ↵ )`");
+    expect(dataRows[0]!.includes("\n")).toBe(false);
+  });
 });

@@ -148,19 +148,26 @@ describe("inline-scripts pure engine (SPEC 0012 Bloco B)", () => {
 
   test("single-session inspect drilldown filters non-inline cmds, preserves turn order, and caps detail at 30 rows", () => {
     const steps: ToolStepRecord[] = [
-      makeRunCmd(1, "git status", { genIdxRef: 0 }), // NOT inline
-      makeRunCmd(2, "bun test", { genIdxRef: 0 }), // NOT inline
-      makeRunCmd(3, `$ref = git rev-parse v2.0.0^{commit}`, { genIdxRef: 1 }),
-      makeRunCmd(4, `$m = @'\nfeat: x\n'@; git commit -m $m`, { genIdxRef: 2, isError: true }),
-      makeRunCmd(5, `bun -e "console.log('ok')"`, { genIdxRef: 3 }),
+      makeRunCmd(1, "git status", { genIdxRef: 0 }), // NOT inline (emitted T0 -> injected T1)
+      makeRunCmd(2, "bun test", { genIdxRef: 0 }), // NOT inline (emitted T0 -> injected T1)
+      makeRunCmd(101, `$ref = git rev-parse v2.0.0^{commit}`, { genIdxRef: 1 }), // emitted T1 -> injected T2
+      makeRunCmd(201, `$m = @'\nfeat: x\n'@; git commit -m $m`, { genIdxRef: 2, isError: true }), // emitted T2 -> injected T3
+      makeRunCmd(301, `bun -e "console.log('ok')"`, { genIdxRef: 3 }), // emitted T3 -> injected T4
     ];
     for (let i = 0; i < 30; i++) {
-      steps.push(makeRunCmd(10 + i, `Get-Content file_${i}.txt`, { genIdxRef: 4 + (i % 3) }));
+      const emitTurn = 4 + (i % 3); // 4, 5, 6 -> injected into 5, 6, 7
+      steps.push(makeRunCmd(emitTurn * 100 + 1 + i, `Get-Content file_${i}.txt`, { genIdxRef: emitTurn }));
     }
 
     const analysis = analyzeSession(
       { conversationId: "sess-inspect-1", title: "Inspect Inline", lastModifiedTime: "2026-12-25T12:00:00Z" },
-      [0, 1, 2, 3, 4, 5, 6].map(makeTurn),
+      [0, 1, 2, 3, 4, 5, 6, 7].map((idx) => ({
+        ...makeTurn(idx),
+        stepIndices: [idx * 100 + 1],
+        freshInputTokens: 20_000,
+        cacheReadTokens: idx * 2_000,
+        totalInputTokens: 20_000 + idx * 2_000,
+      })),
       steps,
     );
 
@@ -178,6 +185,18 @@ describe("inline-scripts pure engine (SPEC 0012 Bloco B)", () => {
     expect(events[1]!.isError).toBe(true);
     expect(events[2]!.subcategory).toBe("eval:js_ts");
 
+    // Parity with Top 10 Maiores Injeções: injection turn (genIdx) matches event.turnIndex 1:1
+    const injectionTurnByStep = new Map(analysis.topInjections.map((h) => [h.stepIdx, h.genIdx]));
+    for (const ev of events) {
+      const injTurn = injectionTurnByStep.get(ev.stepIdx);
+      if (injTurn !== undefined) {
+        expect(ev.turnIndex).toBe(injTurn);
+      }
+    }
+    expect(events[0]!.turnIndex).toBe(2); // emitted by turn 1 -> injected into turn 2
+    expect(events[1]!.turnIndex).toBe(3); // emitted by turn 2 -> injected into turn 3
+    expect(events[2]!.turnIndex).toBe(4); // emitted by turn 3 -> injected into turn 4
+
     const report = buildInlineScriptsReport(events);
     expect(report.totalInlineCalls).toBe(33);
     expect(report.totalInlineErrors).toBe(1);
@@ -186,7 +205,7 @@ describe("inline-scripts pure engine (SPEC 0012 Bloco B)", () => {
     expect(report.groups[0]!.calls).toBe(30);
     expect(report.groups[1]!.subcategory).toBe("ps:git_chained");
     expect(report.groups[1]!.gitCommitCalls).toBe(1);
-    expect(report.groups[1]!.turnRefs).toEqual([1, 2]);
+    expect(report.groups[1]!.turnRefs).toEqual([2, 3]);
 
     const md = formatInspectInlineScriptsMd(report);
     expect(md).toContain("## Drilldown de Scripts Inline");

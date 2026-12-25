@@ -20,6 +20,14 @@ function formatInspectOutputHeader(s: SessionAnalysis): string {
   const thinkPct = fmtPct(s.totalThinking / s.totalOutput);
   return `${fmtNum(s.totalOutput)} (${fmtNum(s.totalThinking)} / ${fmtNum(s.totalReply)} · ${thinkPct} think)`;
 }
+
+function sanitizeInjectionTarget(raw: string): string {
+  return raw
+    .replace(/\r?\n+/g, " ↵ ")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim()
+    .replace(/\|/g, "\\|");
+}
 const fmtKb = (b: number): string => `${(b / 1024).toFixed(1)} KB`;
 const shortId = (id: string): string => id.slice(0, 8);
 const pad2 = (n: number): string => String(n).padStart(2, "0");
@@ -181,7 +189,7 @@ export function formatSessionInspectMd(s: SessionAnalysis, breakdown?: ContextBr
   for (const h of s.topInjections.slice(0, 10)) {
     const spill = h.spilledToDisk ? " [spill]" : "";
     lines.push(
-      `| ${h.genIdx} | \`${h.toolName}\` | \`${h.target.replace(/\|/g, "\\|")}\`${spill} | ${fmtKb(h.resultBytes)} | +${fmtNum(h.attributedDeltaTokens)} | ${h.remainingTurns} | ${fmtNum(h.quadraticTokenCost)} |`,
+      `| ${h.genIdx} | \`${h.toolName}\` | \`${sanitizeInjectionTarget(h.target)}\`${spill} | ${fmtKb(h.resultBytes)} | +${fmtNum(h.attributedDeltaTokens)} | ${h.remainingTurns} | ${fmtNum(h.quadraticTokenCost)} |`,
     );
   }
 
@@ -259,7 +267,7 @@ export function formatAggregateReportMd(r: AggregateReport): string {
 
   for (const h of r.globalTopInjections.slice(0, 10)) {
     lines.push(
-      `| \`${shortId(h.conversationId)}\` | ${h.genIdx} | \`${h.toolName}\` | \`${h.target.replace(/\|/g, "\\|")}\` | +${fmtNum(h.attributedDeltaTokens)} | ${h.remainingTurns} | ${fmtNum(h.quadraticTokenCost)} |`,
+      `| \`${shortId(h.conversationId)}\` | ${h.genIdx} | \`${h.toolName}\` | \`${sanitizeInjectionTarget(h.target)}\` | +${fmtNum(h.attributedDeltaTokens)} | ${h.remainingTurns} | ${fmtNum(h.quadraticTokenCost)} |`,
     );
   }
 
