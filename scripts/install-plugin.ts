@@ -6,6 +6,16 @@ import { createInterface } from "node:readline/promises";
 
 const PLUGIN_NAME = "antigravity-context-inspector";
 const SIDECAR_NAME = "monitor";
+const SIDECAR_UI_FILES = [
+  "index.html",
+  "breakdown-ui.js",
+  "hygiene-ui.js",
+  "subagents-ui.js",
+  "mine-render.js",
+  "mine-ui.js",
+  "refresh-controller.js",
+  "client.js",
+] as const;
 
 interface InstallCandidate {
   source: "flag" | "windows" | "windows-via-wsl" | "wsl-linux" | "linux" | "macos";
@@ -211,30 +221,9 @@ async function run(): Promise<void> {
     process.exit(1);
   }
 
-  copyFileSync(
-    join(process.cwd(), "src", "sidecar", "index.html"),
-    join(distSidecarDir, "index.html"),
-  );
-  copyFileSync(
-    join(process.cwd(), "src", "sidecar", "breakdown-ui.js"),
-    join(distSidecarDir, "breakdown-ui.js"),
-  );
-  copyFileSync(
-    join(process.cwd(), "src", "sidecar", "hygiene-ui.js"),
-    join(distSidecarDir, "hygiene-ui.js"),
-  );
-  copyFileSync(
-    join(process.cwd(), "src", "sidecar", "subagents-ui.js"),
-    join(distSidecarDir, "subagents-ui.js"),
-  );
-  copyFileSync(
-    join(process.cwd(), "src", "sidecar", "refresh-controller.js"),
-    join(distSidecarDir, "refresh-controller.js"),
-  );
-  copyFileSync(
-    join(process.cwd(), "src", "sidecar", "client.js"),
-    join(distSidecarDir, "client.js"),
-  );
+  for (const file of SIDECAR_UI_FILES) {
+    copyFileSync(join(process.cwd(), "src", "sidecar", file), join(distSidecarDir, file));
+  }
   copyFileSync(
     join(process.cwd(), "src", "sidecar", "logo.svg"),
     join(distAssetsDir, "logo.svg"),
@@ -306,15 +295,9 @@ async function run(): Promise<void> {
     copyFileSync(join(distPluginDir, "plugin.json"), join(targetPluginDir, "plugin.json"));
     copyFileSync(join(distSidecarDir, "sidecar.json"), join(targetSidecarDir, "sidecar.json"));
     copyFileSync(join(distSidecarDir, "main.mjs"), join(targetSidecarDir, "main.mjs"));
-    copyFileSync(join(distSidecarDir, "index.html"), join(targetSidecarDir, "index.html"));
-    copyFileSync(join(distSidecarDir, "breakdown-ui.js"), join(targetSidecarDir, "breakdown-ui.js"));
-    copyFileSync(join(distSidecarDir, "hygiene-ui.js"), join(targetSidecarDir, "hygiene-ui.js"));
-    copyFileSync(join(distSidecarDir, "subagents-ui.js"), join(targetSidecarDir, "subagents-ui.js"));
-    copyFileSync(
-      join(distSidecarDir, "refresh-controller.js"),
-      join(targetSidecarDir, "refresh-controller.js"),
-    );
-    copyFileSync(join(distSidecarDir, "client.js"), join(targetSidecarDir, "client.js"));
+    for (const file of SIDECAR_UI_FILES) {
+      copyFileSync(join(distSidecarDir, file), join(targetSidecarDir, file));
+    }
     copyFileSync(join(distAssetsDir, "logo.svg"), join(targetAssetsDir, "logo.svg"));
 
     console.log(`\nPlugin v${version} instalado em [${target.source}]: ${targetPluginDir}`);

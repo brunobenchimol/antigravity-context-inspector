@@ -304,7 +304,7 @@
     const focusBadge = byId("subagentFocusBadge");
     if (!bar) return;
 
-    const isTtl = activeTab === "ttl";
+    const isStandalone = activeTab === "ttl" || activeTab === "mine";
     const nextRootId = (state && state.rootConversationId) || "";
     const nextSubCount = Number((state && state.rootSubagentCount) || 0);
     const nextRootSig = (state && state.rootSignature) || "";
@@ -344,7 +344,7 @@
       }
     }
 
-    const shouldShow = !isTtl && (nextSubCount > 0 || Boolean(parentId));
+    const shouldShow = !isStandalone && (nextSubCount > 0 || Boolean(parentId));
     bar.classList.toggle("hidden", !shouldShow);
     if (!shouldShow) return;
 

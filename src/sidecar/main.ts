@@ -7,6 +7,12 @@ import type { ContextBreakdownRequest, SidecarContextBreakdownResponse } from ".
 import { SidecarService, type StateRequest } from "./cache.ts";
 import type { SessionHygieneRequest, SidecarSessionHygieneResponse } from "./hygiene.ts";
 import {
+  MineApiService,
+  buildErrorMineResponse,
+  type MineApiRequest,
+  type SidecarMineResponse,
+} from "./mine-api.ts";
+import {
   DEFAULT_CONTEXT_LIMIT,
   buildEmptyStateResponse,
   type SidecarStateResponse,
@@ -43,6 +49,7 @@ function resolveSidecarVersion(): string {
 
 const sidecarVersion = resolveSidecarVersion();
 const service = new SidecarService(conversationsDir, summariesDbPath, snapDir);
+const mineService = new MineApiService(conversationsDir, summariesDbPath, snapDir);
 let loggedPreloadProbe = false;
 
 const app = new SidecarApp();
@@ -52,6 +59,8 @@ app.page("/", () => {
   const breakdownJs = readFileSync(new URL("./breakdown-ui.js", import.meta.url), "utf8");
   const hygieneJs = readFileSync(new URL("./hygiene-ui.js", import.meta.url), "utf8");
   const subagentsJs = readFileSync(new URL("./subagents-ui.js", import.meta.url), "utf8");
+  const mineRenderJs = readFileSync(new URL("./mine-render.js", import.meta.url), "utf8");
+  const mineUiJs = readFileSync(new URL("./mine-ui.js", import.meta.url), "utf8");
   const refreshControllerJs = readFileSync(
     new URL("./refresh-controller.js", import.meta.url),
     "utf8",
@@ -67,6 +76,8 @@ app.page("/", () => {
     )
     .replace('<script src="/hygiene-ui.js"></script>', () => `<script>\n${hygieneJs}\n</script>`)
     .replace('<script src="/subagents-ui.js"></script>', () => `<script>\n${subagentsJs}\n</script>`)
+    .replace('<script src="/mine-render.js"></script>', () => `<script>\n${mineRenderJs}\n</script>`)
+    .replace('<script src="/mine-ui.js"></script>', () => `<script>\n${mineUiJs}\n</script>`)
     .replace(
       '<script src="/refresh-controller.js"></script>',
       () => `<script>\n${refreshControllerJs}\n</script>`,
@@ -82,6 +93,12 @@ app.page("/hygiene-ui.js", () =>
 );
 app.page("/subagents-ui.js", () =>
   readFileSync(new URL("./subagents-ui.js", import.meta.url), "utf8"),
+);
+app.page("/mine-render.js", () =>
+  readFileSync(new URL("./mine-render.js", import.meta.url), "utf8"),
+);
+app.page("/mine-ui.js", () =>
+  readFileSync(new URL("./mine-ui.js", import.meta.url), "utf8"),
 );
 app.page("/refresh-controller.js", () =>
   readFileSync(new URL("./refresh-controller.js", import.meta.url), "utf8"),
@@ -180,5 +197,25 @@ app.api<SubagentTreeRequest, SidecarSubagentTreeResponse>(
     }
   },
 );
+
+app.api<MineApiRequest, SidecarMineResponse>("/api/mine", (data) => {
+  const req = data ?? {};
+  try {
+    return mineService.getMineReport(req);
+  } catch (err) {
+    console.error("[agy-ctx-sidecar] /api/mine error:", err);
+    return buildErrorMineResponse(
+      {
+        scope: req.scope === "current" ? "current" : "days",
+        days: typeof req.days === "number" ? req.days : 5,
+        sessionId: req.sessionId?.trim() ?? "",
+        workspace: req.workspace?.trim() ?? "",
+        withSubagents: Boolean(req.withSubagents),
+      },
+      err instanceof Error ? err.message : "Failed to compute mine report",
+      Date.now(),
+    );
+  }
+});
 
 app.run();

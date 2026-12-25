@@ -69,24 +69,43 @@ function collapseAllAccordions() {
   for (const ui of [breakdownUi, hygieneUi, subagentsUi]) if (ui) ui.collapse();
 }
 
-function setTab(tab) {
+function setTab(tab, opts) {
   activeTab = tab;
   el("tabLive").classList.toggle("active", tab === "live");
   el("tabTurns").classList.toggle("active", tab === "turns");
+  el("tabMine").classList.toggle("active", tab === "mine");
   el("tabTtl").classList.toggle("active", tab === "ttl");
   render();
   if (refreshController) refreshController.sync();
   if (tab === "ttl" && !ttlLoaded && !ttlLoading) fetchTtlCurve(false);
+  if (tab === "mine" && mineUi && !(opts && opts.skipAutoLoad)) mineUi.onTabActivated();
+}
+
+function openMineForCurrentSession(sessionId) {
+  const sid = sessionId || (lastState && lastState.session ? lastState.session.conversationId : "");
+  setTab("mine", { skipAutoLoad: true });
+  if (mineUi) mineUi.openCurrentSession(sid, { expandInlineScripts: true });
+}
+
+function openSessionFromMine(sessionId) {
+  if (!sessionId) return;
+  pinnedId = sessionId;
+  el("sessionSelect").value = sessionId;
+  collapseAllAccordions();
+  setTab("turns");
+  pollState();
 }
 
 el("tabLive").addEventListener("click", () => setTab("live"));
 el("tabTurns").addEventListener("click", () => setTab("turns"));
+el("tabMine").addEventListener("click", () => setTab("mine"));
 el("tabTtl").addEventListener("click", () => setTab("ttl"));
 el("btnTurnsLast12").addEventListener("click", () => { turnsMode = "last12"; render(); });
 el("btnTurnsEvents").addEventListener("click", () => { turnsMode = "events"; render(); });
 const breakdownUi = window.ContextBreakdownUI || null;
 const hygieneUi = window.SessionHygieneUI || null;
 const subagentsUi = window.SubagentTreeUI || null;
+const mineUi = window.MineUI || null;
 
 const uiHelpers = {
   getFetcher: () => (window.sidecar && window.sidecar.fetch) || window.fetch,
@@ -94,11 +113,19 @@ const uiHelpers = {
   onRefreshAll: () => (refreshController ? refreshController.refreshAll({ force: true }) : Promise.resolve()),
   onStaleChange: () => { if (refreshController) refreshController.sync(); },
   onSelectConversation: (id) => { if (!id) return; pinnedId = id; pollState(); },
+  onDrilldownInMine: openMineForCurrentSession,
+  onOpenSessionFromMine: openSessionFromMine,
+  getActiveSessionId: () => (lastState && lastState.session ? lastState.session.conversationId : pinnedId || ""),
+  getActiveSessionTitle: () => (lastState && lastState.session ? lastState.session.title || "" : ""),
+  onLoadingChange: () => { if (refreshController) refreshController.sync(); },
 };
-for (const ui of [breakdownUi, hygieneUi, subagentsUi]) { if (ui) { ui.init(uiHelpers); ui.bind(); } }
+for (const ui of [breakdownUi, hygieneUi, subagentsUi, mineUi]) { if (ui) { ui.init(uiHelpers); ui.bind(); } }
 if (window.RefreshController) {
   refreshController = window.RefreshController.create({
-    getActiveTab: () => activeTab, isTtlLoading: () => ttlLoading, pollState, fetchTtlCurve,
+    getActiveTab: () => activeTab, isTtlLoading: () => ttlLoading,
+    isMineLoading: () => Boolean(mineUi && mineUi.isLoading()),
+    pollState, fetchTtlCurve,
+    refreshMine: (force) => (mineUi ? mineUi.refresh(force) : Promise.resolve()),
     getPanels: () => ({ breakdown: breakdownUi, hygiene: hygieneUi, subagents: subagentsUi }),
     getLastState: () => lastState,
   });
@@ -302,25 +329,30 @@ async function fetchTtlCurve(forceRefresh) {
 
 function render() {
   const isTtl = activeTab === "ttl";
+  const isMine = activeTab === "mine";
+  const isStandalone = isTtl || isMine;
   const s = lastState && lastState.session;
-  el("sessionRow").classList.toggle("hidden", isTtl);
+  el("sessionRow").classList.toggle("hidden", isStandalone);
   const wsBar = el("workspaceBar");
-  const wsRoot = !isTtl && lastState ? lastState.workspaceRoot : null;
-  const primaryModel = !isTtl && lastState ? lastState.primaryModel : null;
+  const wsRoot = !isStandalone && lastState ? lastState.workspaceRoot : null;
+  const primaryModel = !isStandalone && lastState ? lastState.primaryModel : null;
   if (wsRoot || primaryModel) {
     wsBar.textContent = wsRoot && primaryModel ? `Workspace: ${wsRoot} · ${primaryModel}` : wsRoot ? `Workspace: ${wsRoot}` : `Model: ${primaryModel}`;
     wsBar.title = wsRoot && primaryModel ? `Workspace: ${wsRoot} | Primary Model: ${primaryModel}` : wsRoot || primaryModel;
     wsBar.classList.remove("hidden");
   } else { wsBar.classList.add("hidden"); }
   if (subagentsUi) subagentsUi.onState(lastState, activeTab);
-  el("emptyBox").classList.toggle("hidden", isTtl || !!s);
-  el("viewLive").classList.toggle("hidden", isTtl || !s || activeTab !== "live");
-  el("viewTurns").classList.toggle("hidden", isTtl || !s || activeTab !== "turns");
+  if (mineUi) mineUi.syncActiveSession();
+  el("emptyBox").classList.toggle("hidden", isStandalone || !!s);
+  el("viewLive").classList.toggle("hidden", isStandalone || !s || activeTab !== "live");
+  el("viewTurns").classList.toggle("hidden", isStandalone || !s || activeTab !== "turns");
+  el("viewMine").classList.toggle("hidden", !isMine);
   el("viewTtl").classList.toggle("hidden", !isTtl);
   if (isTtl) {
     renderTtlCurve();
     return;
   }
+  if (isMine) return;
   if (!s) {
     if (breakdownUi && lastState) breakdownUi.onSessionState(null, lastState.contextLimit, { preserveOpen: lastSameFamily });
     if (hygieneUi) hygieneUi.onSessionState(null, { preserveOpen: lastSameFamily });

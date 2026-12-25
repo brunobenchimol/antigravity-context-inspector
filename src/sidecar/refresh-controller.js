@@ -74,10 +74,14 @@
       typeof opts.getActiveTab === "function" ? opts.getActiveTab : () => "live";
     const isTtlLoading =
       typeof opts.isTtlLoading === "function" ? opts.isTtlLoading : () => false;
+    const isMineLoading =
+      typeof opts.isMineLoading === "function" ? opts.isMineLoading : () => false;
     const pollState =
       typeof opts.pollState === "function" ? opts.pollState : async () => false;
     const fetchTtlCurve =
       typeof opts.fetchTtlCurve === "function" ? opts.fetchTtlCurve : async () => {};
+    const refreshMine =
+      typeof opts.refreshMine === "function" ? opts.refreshMine : async () => {};
     const getPanels =
       typeof opts.getPanels === "function"
         ? opts.getPanels
@@ -94,14 +98,17 @@
     function getStaleInfo() {
       const tab = getActiveTab();
       const isTtl = tab === "ttl";
-      if (isTtl) return { isTtl: true, turnsStale: false, subStale: false, isStale: false };
+      const isMine = tab === "mine";
+      if (isTtl || isMine) {
+        return { isTtl, isMine, turnsStale: false, subStale: false, isStale: false };
+      }
       const panels = getPanels() || {};
       const turnsStale = Boolean(
         (panels.breakdown && panels.breakdown.isStale()) ||
           (panels.hygiene && panels.hygiene.isStale()),
       );
       const subStale = Boolean(panels.subagents && panels.subagents.isStale());
-      return { isTtl: false, turnsStale, subStale, isStale: turnsStale || subStale };
+      return { isTtl: false, isMine: false, turnsStale, subStale, isStale: turnsStale || subStale };
     }
 
     function isEligible() {
@@ -141,7 +148,7 @@
       if (!btn) return;
 
       const info = getStaleInfo();
-      const busy = refreshing || (info.isTtl && isTtlLoading());
+      const busy = refreshing || (info.isTtl && isTtlLoading()) || (info.isMine && isMineLoading());
       const remSec = getRemainingSeconds();
       const countingDown = !busy && info.isStale && autoEnabled && remSec !== null && remSec > 0;
 
@@ -153,7 +160,9 @@
         if (label) label.textContent = "↻ Refreshing…";
         btn.title = info.isTtl
           ? "Refreshing TTL curve…"
-          : "Refreshing active view and open accordions…";
+          : info.isMine
+            ? "Refreshing mine analysis…"
+            : "Refreshing active view and open accordions…";
         return;
       }
 
@@ -249,6 +258,21 @@
         syncUi();
         try {
           await fetchTtlCurve(force);
+        } finally {
+          refreshing = false;
+          sync();
+        }
+        return;
+      }
+      if (tab === "mine") {
+        if (isMineLoading()) {
+          syncUi();
+          return;
+        }
+        refreshing = true;
+        syncUi();
+        try {
+          await refreshMine(force);
         } finally {
           refreshing = false;
           sync();

@@ -46,7 +46,8 @@
     select, button { background: var(--ci-panel); color: var(--ci-fg); border: 1px solid var(--ci-border); border-radius: 6px; padding: 5px 8px; font-size: 12px; cursor: pointer; }
     select { width: 100%; min-width: 0; }
     button:disabled { opacity: 0.55; cursor: default; }
-    .tabs, .seg { display: flex; gap: 6px; }
+    .tabs, .seg { display: flex; gap: 4px; flex-wrap: wrap; }
+    .tab { padding: 4px 7px; font-size: 11.5px; white-space: nowrap; }
     .seg button { padding: 2px 7px; font-size: 11px; }
     .tab.active { border-color: var(--ci-accent); color: var(--ci-accent); font-weight: 600; }
     .badge { flex-shrink: 0; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
@@ -140,6 +141,21 @@
     .sub-tag-err { background: color-mix(in srgb, var(--ci-danger) 18%, transparent); color: var(--ci-danger); }
     .sub-tag-mcp { background: color-mix(in srgb, var(--ci-cat-mcp) 18%, transparent); color: var(--ci-cat-mcp); }
     .sub-tag-w { background: color-mix(in srgb, var(--ci-ok) 18%, transparent); color: var(--ci-ok); }
+    .mine-controls { display: flex; flex-direction: column; gap: 6px; }
+    .mine-bar-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+    .mine-pills { display: inline-flex; gap: 3px; flex-wrap: wrap; }
+    .mine-pills button { padding: 3px 7px; font-size: 11px; }
+    .mine-ws-wrap { flex: 1 1 140px; min-width: 110px; }
+    .mine-session-pill { display: inline-block; max-width: 100%; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--ci-border); background: color-mix(in srgb, var(--ci-fg) 4%, transparent); font-size: 11px; color: var(--ci-fg); }
+    .mine-kpi { padding: 8px 10px; }
+    .mine-kpi-val { font-size: 13px; font-weight: 700; margin-top: 2px; color: var(--ci-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mine-inline-bucket td:first-child { color: color-mix(in srgb, var(--ci-accent) 78%, var(--ci-fg) 22%); }
+    .mine-inline-tag { margin-right: 4px; font-size: 10px; color: var(--ci-accent); }
+    .mine-inline-btn.is-open { background: color-mix(in srgb, var(--ci-accent) 12%, transparent); border-color: color-mix(in srgb, var(--ci-accent) 42%, transparent); }
+    .mine-inline-btn.is-open .bd-chev { transform: rotate(90deg); }
+    .mine-inline-panel { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ci-border); }
+    .mine-link-btn { padding: 1px 7px; font-size: 10.5px; border-color: color-mix(in srgb, var(--ci-accent) 42%, transparent); color: color-mix(in srgb, var(--ci-accent) 82%, var(--ci-fg) 18%); background: color-mix(in srgb, var(--ci-accent) 10%, transparent); }
+    .mine-link-btn:hover { background: color-mix(in srgb, var(--ci-accent) 18%, transparent); }
     .hidden { display: none; }
   </style>
 </head>
@@ -148,6 +164,7 @@
     <div class="tabs">
       <button id="tabLive" class="tab active" type="button">Live</button>
       <button id="tabTurns" class="tab" type="button">Turns &amp; AUC</button>
+      <button id="tabMine" class="tab" type="button">Mine</button>
       <button id="tabTtl" class="tab" type="button">TTL Curve</button>
     </div>
     <div class="row muted mono" style="gap:6px;font-size:11px;flex-shrink:0;">
@@ -311,6 +328,32 @@
     </div>
   </div>
 
+  <div id="viewMine" class="col hidden">
+    <div class="card mine-controls">
+      <div class="mine-bar-row between">
+        <div id="mineScopeBar" class="mine-pills" role="group" aria-label="Mine scope">
+          <button type="button" class="tab" data-mine-scope="current" aria-pressed="false">Current</button>
+          <button type="button" class="tab" data-mine-scope="days" data-mine-days="3" aria-pressed="false">3d</button>
+          <button type="button" class="tab active" data-mine-scope="days" data-mine-days="5" aria-pressed="true">5d</button>
+          <button type="button" class="tab" data-mine-scope="days" data-mine-days="7" aria-pressed="false">7d</button>
+          <button type="button" class="tab" data-mine-scope="days" data-mine-days="14" aria-pressed="false">14d</button>
+        </div>
+        <div class="row" style="gap:6px;flex-shrink:0;">
+          <button id="mineSubagentsToggle" type="button" class="auto-toggle" aria-pressed="false" title="Include subagent sessions in mining"><span class="auto-dot" aria-hidden="true"></span><span>Subagents</span></button>
+          <button id="mineRunBtn" type="button" class="bd-btn" title="Force fresh mining scan via WAL snapshot">Run Mine</button>
+        </div>
+      </div>
+      <div class="mine-bar-row between">
+        <div class="mine-ws-wrap">
+          <select id="mineWsFilter" aria-label="Filter mined sessions by workspace"><option value="">All Workspaces</option></select>
+          <span id="mineCurrentLabel" class="mine-session-pill mono title-trunc hidden" title=""></span>
+        </div>
+        <span id="mineMeta" class="kpi-sub mono nowrap" style="margin-top:0;">Ready</span>
+      </div>
+    </div>
+    <div id="mineContent" class="col"></div>
+  </div>
+
   <div id="viewTtl" class="col hidden">
     <div class="card col">
       <div class="row">
@@ -350,6 +393,8 @@
   <script src="/breakdown-ui.js"></script>
   <script src="/hygiene-ui.js"></script>
   <script src="/subagents-ui.js"></script>
+  <script src="/mine-render.js"></script>
+  <script src="/mine-ui.js"></script>
   <script src="/refresh-controller.js"></script>
   <script src="/client.js"></script>
 </body>

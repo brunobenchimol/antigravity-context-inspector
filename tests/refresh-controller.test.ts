@@ -136,7 +136,7 @@ class FakeClock {
 
 function makeHarness(opts?: {
   storage?: { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void } | null;
-  activeTab?: "live" | "turns" | "ttl";
+  activeTab?: "live" | "turns" | "mine" | "ttl";
   visibility?: "visible" | "hidden";
 }) {
   const mod = loadModule();
@@ -150,9 +150,10 @@ function makeHarness(opts?: {
     autoRefreshToggle: toggle,
   };
 
-  let activeTab: "live" | "turns" | "ttl" = opts?.activeTab ?? "live";
+  let activeTab: "live" | "turns" | "mine" | "ttl" = opts?.activeTab ?? "live";
   let visibility: "visible" | "hidden" = opts?.visibility ?? "visible";
   let ttlLoading = false;
+  let mineLoading = false;
   let visListener: (() => void) | null = null;
 
   const storeMap = new Map<string, string>();
@@ -169,6 +170,7 @@ function makeHarness(opts?: {
   const calls = {
     pollState: 0,
     fetchTtl: [] as boolean[],
+    refreshMine: [] as boolean[],
     breakdown: [] as boolean[],
     hygiene: [] as boolean[],
     subagents: [] as boolean[],
@@ -189,54 +191,33 @@ function makeHarness(opts?: {
     getElementById: (id: string) => elements[id] ?? null,
     getStorage: () => storage,
     getVisibilityState: () => visibility,
-    addVisibilityListener: (fn: () => void) => {
-      visListener = fn;
-    },
-    removeVisibilityListener: (fn: () => void) => {
-      if (visListener === fn) visListener = null;
-    },
+    addVisibilityListener: (fn: () => void) => { visListener = fn; },
+    removeVisibilityListener: (fn: () => void) => { if (visListener === fn) visListener = null; },
     now: clock.now,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
     getActiveTab: () => activeTab,
     isTtlLoading: () => ttlLoading,
-    pollState: async () => {
-      calls.pollState += 1;
-      return true;
-    },
-    fetchTtlCurve: async (force: boolean) => {
-      calls.fetchTtl.push(force);
-    },
+    isMineLoading: () => mineLoading,
+    pollState: async () => { calls.pollState += 1; return true; },
+    fetchTtlCurve: async (force: boolean) => { calls.fetchTtl.push(force); },
+    refreshMine: async (force: boolean) => { calls.refreshMine.push(force); },
     getPanels: () => ({
       breakdown: {
         isOpen: () => state.breakdownOpen,
         isStale: () => state.breakdownOpen && state.breakdownStale,
-        refresh: async (force: boolean) => {
-          calls.breakdown.push(force);
-          state.breakdownStale = false;
-          return true;
-        },
+        refresh: async (force: boolean) => { calls.breakdown.push(force); state.breakdownStale = false; return true; },
       },
       hygiene: {
         isOpen: () => state.hygieneOpen,
         isStale: () => state.hygieneOpen && state.hygieneStale,
-        refresh: async (force: boolean) => {
-          calls.hygiene.push(force);
-          state.hygieneStale = false;
-          return true;
-        },
+        refresh: async (force: boolean) => { calls.hygiene.push(force); state.hygieneStale = false; return true; },
       },
       subagents: {
         isOpen: () => state.subOpen,
         isStale: () => state.subOpen && state.subStale,
-        refresh: async (force: boolean) => {
-          calls.subagents.push(force);
-          state.subStale = false;
-          return true;
-        },
-        markRootSynced: (sig: string, count: number) => {
-          calls.markRootSynced.push({ sig, count });
-        },
+        refresh: async (force: boolean) => { calls.subagents.push(force); state.subStale = false; return true; },
+        markRootSynced: (sig: string, count: number) => { calls.markRootSynced.push({ sig, count }); },
       },
     }),
     getLastState: () => state.lastState,
@@ -245,27 +226,11 @@ function makeHarness(opts?: {
   controller.bind();
 
   return {
-    mod,
-    clock,
-    btn,
-    label,
-    toggle,
-    storeMap,
-    calls,
-    state,
-    controller,
-    setTab(next: "live" | "turns" | "ttl") {
-      activeTab = next;
-      controller.sync();
-    },
-    setVisibility(next: "visible" | "hidden") {
-      visibility = next;
-      visListener?.();
-    },
-    setTtlLoading(next: boolean) {
-      ttlLoading = next;
-      controller.sync();
-    },
+    mod, clock, btn, label, toggle, storeMap, calls, state, controller,
+    setTab(next: "live" | "turns" | "mine" | "ttl") { activeTab = next; controller.sync(); },
+    setVisibility(next: "visible" | "hidden") { visibility = next; visListener?.(); },
+    setTtlLoading(next: boolean) { ttlLoading = next; controller.sync(); },
+    setMineLoading(next: boolean) { mineLoading = next; controller.sync(); },
   };
 }
 
@@ -423,6 +388,27 @@ describe("refresh-controller", () => {
     h.btn.click();
     await flushMicrotasks();
     expect(h.calls.fetchTtl).toEqual([true]);
+
+    // Switching to Mine tab cancels timer, never arms Auto, and manual refresh calls refreshMine(true)
+    h.setTab("turns");
+    expect(h.controller.isTimerArmed()).toBe(true);
+    h.setTab("mine");
+    expect(h.controller.isTimerArmed()).toBe(false);
+    expect(h.clock.pendingCount()).toBe(0);
+    expect(h.label.textContent).toBe("↻ Refresh");
+    expect(h.btn.classList.contains("is-stale")).toBe(false);
+    h.controller.onStaleChange();
+    expect(h.controller.isTimerArmed()).toBe(false);
+
+    h.setMineLoading(true);
+    expect(h.btn.disabled).toBe(true);
+    expect(h.label.textContent).toBe("↻ Refreshing…");
+    h.setMineLoading(false);
+    expect(h.btn.disabled).toBe(false);
+
+    h.btn.click();
+    await flushMicrotasks();
+    expect(h.calls.refreshMine).toEqual([true]);
 
     // Returning to Turns & AUC rearms timer
     h.setTab("turns");

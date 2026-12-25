@@ -141,7 +141,10 @@
     return `<div class="bd-sec">
       <div class="bd-sec-hdr">
         <span>4. Commands &amp; Writes</span>
-        <span class="mono" title="${ctx.esc(`${cmd.inlineScriptCalls} inline script call(s) out of ${cmd.totalCommandCalls}`)}">Inline: ${Number(cmd.inlineScriptSharePct || 0).toFixed(1)}%</span>
+        <span class="row" style="gap:6px;">
+          <span class="mono" title="${ctx.esc(`${cmd.inlineScriptCalls} inline script call(s) out of ${cmd.totalCommandCalls}`)}">Inline: ${Number(cmd.inlineScriptSharePct || 0).toFixed(1)}%</span>
+          <button type="button" class="bd-btn mine-link-btn" data-hyg-mine-drilldown="1" title="Open Mine tab for this session with Inline Scripts breakdown expanded">Drilldown in Mine →</button>
+        </span>
       </div>
       ${topCmds.length > 0 ? `<table>
         <colgroup><col style="width:auto;" /><col style="width:42px;" /><col style="width:42px;" /><col style="width:58px;" /></colgroup>
@@ -288,8 +291,15 @@
     }
     if (body) {
       body.addEventListener("click", (e) => {
-        const btn = e.target instanceof Element ? e.target.closest("[data-hyg-retry]") : null;
-        if (btn) fetchHygiene(true);
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target) return;
+        if (target.closest("[data-hyg-retry]")) {
+          fetchHygiene(true);
+          return;
+        }
+        if (target.closest("[data-hyg-mine-drilldown]") && ctx && typeof ctx.onDrilldownInMine === "function") {
+          ctx.onDrilldownInMine(activeSessionId);
+        }
       });
     }
   }
