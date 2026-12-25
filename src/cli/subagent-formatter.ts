@@ -1,8 +1,24 @@
 import type { SubagentTreeNode, SubagentTreeReport } from "../core/subagent-tree.ts";
 
 const fmtNum = (n: number): string => n.toLocaleString("en-US");
+const fmtCompact = (n: number): string => {
+  if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (Math.abs(n) >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+};
 const escMd = (s: string): string => s.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 const pad2 = (n: number): string => String(n).padStart(2, "0");
+
+function formatOutCell(total: number, thinking: number, reply: number): string {
+  if (total <= 0) return "—";
+  return `${fmtCompact(total)} (${fmtCompact(thinking)}/${fmtCompact(reply)})`;
+}
+
+function formatOutRollupText(total: number, thinking: number, reply: number): string {
+  if (total <= 0) return "**0** Out (0/0)";
+  const thinkPct = ((thinking / total) * 100).toFixed(1);
+  return `**${fmtNum(total)}** Out (${fmtNum(thinking)}/${fmtNum(reply)} · ${thinkPct}% think)`;
+}
 
 function fmtTimeHms(ms: number): string {
   const d = new Date(ms);
@@ -46,20 +62,24 @@ export function formatSubagentTreeMd(
   const lines: string[] = [
     `${heading} Árvore de Subagentes & Rollup`,
     "",
-    "| Role | ID | Título | Modelo | Turnos | T0 | Pico Ctx | Fresh In | Cache | MCP | Writes | Erros | Janela (HH:MM:SS) |",
-    "| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
+    "| Role | ID | Título | Modelo | Turnos | T0 | Pico Ctx | Fresh In | Cache | Out (Thk/Rep) | MCP | Writes | Erros | Janela (HH:MM:SS) |",
+    "| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
   ];
 
   for (const n of report.nodes) {
     lines.push(
-      `| ${n.role} | \`${n.shortId}\` | ${formatNodeTitleCell(n)} | ${formatNodeModelCell(n)} | ${fmtNum(n.turns)} | ${fmtNum(n.t0Fresh)} | ${fmtNum(n.peakContextTokens)} | ${fmtNum(n.totalFreshInput)} | ${fmtNum(n.totalCacheRead)} | ${fmtNum(n.mcpCalls)} | ${fmtNum(n.writeCalls)} | ${fmtNum(n.errorCount)} | ${formatWindowCell(n.startedAtMs, n.endedAtMs, n.durationMs)} |`,
+      `| ${n.role} | \`${n.shortId}\` | ${formatNodeTitleCell(n)} | ${formatNodeModelCell(n)} | ${fmtNum(n.turns)} | ${fmtNum(n.t0Fresh)} | ${fmtNum(n.peakContextTokens)} | ${fmtNum(n.totalFreshInput)} | ${fmtNum(n.totalCacheRead)} | ${formatOutCell(n.totalOutput, n.totalThinking, n.totalReply)} | ${fmtNum(n.mcpCalls)} | ${fmtNum(n.writeCalls)} | ${fmtNum(n.errorCount)} | ${formatWindowCell(n.startedAtMs, n.endedAtMs, n.durationMs)} |`,
     );
   }
 
+  const rollupOutCell = formatOutCell(r.combinedOutput, r.combinedThinking, r.combinedReply);
+  const childrenOutText = formatOutRollupText(r.childrenOutput, r.childrenThinking, r.childrenReply);
+  const combinedOutText = formatOutRollupText(r.combinedOutput, r.combinedThinking, r.combinedReply);
+
   lines.push(
-    `| **Rollup (Pai + ${fmtNum(r.subagentCount)} Filhos)** | — | ${zeroSummary} | — | **${fmtNum(r.combinedTurns)}** | — | **Pai ${fmtNum(r.parentPeakContextTokens)}** (Max Filho ${fmtNum(r.maxChildPeakContextTokens)}) | **${fmtNum(r.combinedFreshInput)}** | **${fmtNum(r.combinedCacheRead)}** | **${fmtNum(r.combinedMcpCalls)}** | **${fmtNum(r.combinedWriteCalls)}** | **${fmtNum(r.combinedErrors)}** | Shell: ${fmtNum(r.combinedShellCalls)} |`,
+    `| **Rollup (Pai + ${fmtNum(r.subagentCount)} Filhos)** | — | ${zeroSummary} | — | **${fmtNum(r.combinedTurns)}** | — | **Pai ${fmtNum(r.parentPeakContextTokens)}** (Max Filho ${fmtNum(r.maxChildPeakContextTokens)}) | **${fmtNum(r.combinedFreshInput)}** | **${fmtNum(r.combinedCacheRead)}** | **${rollupOutCell}** | **${fmtNum(r.combinedMcpCalls)}** | **${fmtNum(r.combinedWriteCalls)}** | **${fmtNum(r.combinedErrors)}** | Shell: ${fmtNum(r.combinedShellCalls)} |`,
     "",
-    `> **Isolamento de Pico:** Pico Pai = **${fmtNum(r.parentPeakContextTokens)}** tokens vs. Max Filho = **${fmtNum(r.maxChildPeakContextTokens)}** tokens | **Somente Filhos:** **${fmtNum(r.childrenFreshInput)}** Fresh In, **${fmtNum(r.childrenCacheRead)}** Cache Read | **Total Combinado:** **${fmtNum(r.combinedTurns)}** turnos, **${fmtNum(r.combinedFreshInput)}** Fresh In, **${fmtNum(r.combinedCacheRead)}** Cache Read, **${fmtNum(r.combinedMcpCalls)}** MCP, **${fmtNum(r.combinedWriteCalls)}** Writes, **${fmtNum(r.combinedShellCalls)}** Shell, **${fmtNum(r.combinedErrors)}** Erros.`,
+    `> **Isolamento de Pico:** Pico Pai = **${fmtNum(r.parentPeakContextTokens)}** tokens vs. Max Filho = **${fmtNum(r.maxChildPeakContextTokens)}** tokens | **Somente Filhos:** **${fmtNum(r.childrenFreshInput)}** Fresh In, **${fmtNum(r.childrenCacheRead)}** Cache Read, ${childrenOutText} | **Total Combinado:** **${fmtNum(r.combinedTurns)}** turnos, **${fmtNum(r.combinedFreshInput)}** Fresh In, **${fmtNum(r.combinedCacheRead)}** Cache Read, ${combinedOutText}, **${fmtNum(r.combinedMcpCalls)}** MCP, **${fmtNum(r.combinedWriteCalls)}** Writes, **${fmtNum(r.combinedShellCalls)}** Shell, **${fmtNum(r.combinedErrors)}** Erros.`,
   );
 
   return lines.join("\n");

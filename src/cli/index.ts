@@ -7,6 +7,7 @@ import {
   type ContextStepRef,
 } from "../core/context-breakdown.ts";
 import { parseGenMetadata } from "../core/gen-metadata.ts";
+import { buildInlineScriptsReport, extractInlineScriptEvents } from "../core/inline-scripts.ts";
 import { buildSessionHygiene } from "../core/session-hygiene.ts";
 import { parseToolStep, type ToolStepRecord } from "../core/steps.ts";
 import { buildSubagentTree } from "../core/subagent-tree.ts";
@@ -24,6 +25,7 @@ import {
   formatTtlCurveMd,
 } from "./formatters.ts";
 import { formatSessionHygieneMd } from "./hygiene-formatter.ts";
+import { formatInspectInlineScriptsMd } from "./inline-scripts-formatter.ts";
 import { executeMineReport, formatMineHelp, formatMineReportMd, loadMineSessionInput } from "./mine-formatter.ts";
 import { formatSubagentTreeMd } from "./subagent-formatter.ts";
 import { parseWatchArgs, runWatchCommand } from "./watch.ts";
@@ -305,6 +307,17 @@ async function main(): Promise<void> {
       subagentTree = buildSubagentTree(parentInput, childInputs);
     }
 
+    const inlineScripts = flags.expandInlineScripts
+      ? buildInlineScriptsReport(
+          extractInlineScriptEvents({
+            sessionId: summary.conversationId,
+            analysis: result.analysis,
+            toolSteps: result.toolSteps,
+            workspaceUris: summary.workspaceUris,
+          }),
+        )
+      : undefined;
+
     if (flags.format === "json") {
       console.log(
         JSON.stringify(
@@ -313,6 +326,7 @@ async function main(): Promise<void> {
             contextBreakdown: result.breakdown,
             ...(sessionHygiene ? { sessionHygiene } : {}),
             ...(subagentTree ? { subagentTree } : {}),
+            ...(inlineScripts ? { inlineScripts } : {}),
           },
           null,
           2,
@@ -322,6 +336,7 @@ async function main(): Promise<void> {
       const sections = [formatSessionInspectMd(result.analysis, result.breakdown)];
       if (sessionHygiene) sections.push(formatSessionHygieneMd(sessionHygiene));
       if (subagentTree) sections.push(formatSubagentTreeMd(subagentTree));
+      if (inlineScripts) sections.push(formatInspectInlineScriptsMd(inlineScripts));
       console.log(sections.join("\n\n"));
     }
     return;
@@ -353,6 +368,7 @@ async function main(): Promise<void> {
         domainPath: flags.domainPath,
         includeSubagents: flags.includeSubagents,
         withSubagents: flags.withSubagents,
+        expandInlineScripts: flags.expandInlineScripts,
         sessions: flags.sessions,
         summariesDbPath: paths.summariesDb,
         format: flags.format,

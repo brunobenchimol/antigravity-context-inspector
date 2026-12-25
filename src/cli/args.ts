@@ -15,6 +15,7 @@ export interface CliFlags {
   domainPath?: string;
   sessions: string[];
   mine: boolean;
+  expandInlineScripts: boolean;
   help: boolean;
 }
 
@@ -37,6 +38,7 @@ export function parseArgs(argv: string[]): { cmd: string; positional: string[]; 
     hasExplicitLast: false,
     sessions: [],
     mine: false,
+    expandInlineScripts: false,
     help: false,
   };
 
@@ -46,6 +48,8 @@ export function parseArgs(argv: string[]): { cmd: string; positional: string[]; 
       flags.help = true;
     } else if (arg === "--mine") {
       flags.mine = true;
+    } else if (arg === "--expand-inline-scripts") {
+      flags.expandInlineScripts = true;
     } else if (arg === "--subagents" || arg === "--tree") {
       flags.subagents = true;
     } else if (arg === "--with-subagents") {
@@ -95,14 +99,14 @@ export function formatMainHelp(): string {
 Comandos:
   workspaces                                      Lista workspaces e quantidade de sessões
   sessions [--workspace <filtro>] [--last 10]     Lista sessões filtradas com resumo de tokens
-  inspect <conversation_id|prefixo> [--mine] [--subagents|--tree]
-                                                  Curva detalhada, Pareto, janela, higiene e árvore de subagentes
+  inspect <conversation_id|prefixo> [--mine] [--subagents|--tree] [--expand-inline-scripts]
+                                                  Curva detalhada, Pareto, janela, higiene, subagentes e scripts inline
   context [conversation_id|prefixo]               Composição da janela de contexto ativa (/context)
   report [--workspace <filtro>] [--last 10]       Relatório consolidado de baseline
   models [--workspace <filtro>] [--min-turns 5]   Comparativo Orchestrator vs. Modelo Fixo
   ttl-curve [--model <texto>] [--workspace <filtro>] [--limit <n>]
                                                   Curva empírica de TTL do Prompt Cache
-  mine [--sessions <id1,id2>] [--with-subagents] [--workspace <all|nome>] [--min-turns 5] [--days <N>] [--baseline-t0 <N>] [--domain-path <substr>]
+  mine [--sessions <id1,id2>] [--with-subagents] [--expand-inline-scripts] [--workspace <all|nome>] [--min-turns 5] [--days <N>] [--baseline-t0 <N>] [--domain-path <substr>]
                                                   Mineração empírica de padrões de uso (use mine --help)
   watch [--interval 10] [--limit 5] [--workspace <filtro>] [--sessions <id1,id2>] [--once]
                                                   Radar ao vivo multi-sessão no terminal

@@ -20,6 +20,7 @@ export interface MineCliArgs {
   domainPath?: string;
   includeSubagents: boolean;
   withSubagents?: boolean;
+  expandInlineScripts?: boolean;
   sessions?: string[];
   summariesDbPath?: string;
   format: "md" | "json";
@@ -253,6 +254,7 @@ export function executeMineReport(
     domainPath: args.domainPath,
     includeSubagents: args.includeSubagents,
     withSubagents,
+    expandInlineScripts: args.expandInlineScripts,
     sessionIds: sessionQueries,
     nowMs: t0Ms,
     externalCounts: {

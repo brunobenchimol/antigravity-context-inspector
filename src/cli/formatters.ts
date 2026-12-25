@@ -3,7 +3,23 @@ import type { ContextBreakdown } from "../core/context-breakdown.ts";
 import type { TtlCurveReport, TtlCurveStratum } from "../core/ttl-curve.ts";
 
 const fmtNum = (n: number): string => n.toLocaleString("en-US");
+const fmtCompact = (n: number): string => {
+  if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (Math.abs(n) >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+};
 const fmtPct = (r: number): string => `${(r * 100).toFixed(1)}%`;
+
+function formatOutBreakdownCell(total: number, thinking: number, reply: number): string {
+  if (total <= 0) return "—";
+  return `${fmtCompact(total)} (${fmtCompact(thinking)}/${fmtCompact(reply)})`;
+}
+
+function formatInspectOutputHeader(s: SessionAnalysis): string {
+  if (s.totalOutput <= 0) return "0 (0 / 0)";
+  const thinkPct = fmtPct(s.totalThinking / s.totalOutput);
+  return `${fmtNum(s.totalOutput)} (${fmtNum(s.totalThinking)} / ${fmtNum(s.totalReply)} · ${thinkPct} think)`;
+}
 const fmtKb = (b: number): string => `${(b / 1024).toFixed(1)} KB`;
 const shortId = (id: string): string => id.slice(0, 8);
 const pad2 = (n: number): string => String(n).padStart(2, "0");
@@ -140,7 +156,7 @@ export function formatSessionInspectMd(s: SessionAnalysis, breakdown?: ContextBr
     `| Cache Hit Ratio | ${fmtPct(s.cacheHitRatio)} |`,
     `| Cache Busts (TTL ≥ 5min) | ${s.cacheBustCount} (${s.ttlCacheBustCount}) |`,
     `| Compactações / Turnos >200k | ${s.compactionCount} / ${s.longContextTurns} |`,
-    `| Output (Thinking / Reply) | ${fmtNum(s.totalOutput)} (${fmtNum(s.totalThinking)} / ${fmtNum(s.totalOutput - s.totalThinking)}) |`,
+    `| Output (Thinking / Reply) | ${formatInspectOutputHeader(s)} |`,
     "",
     "## Pareto por Ferramenta (Custo Quadrático Estimado)",
     "",
@@ -173,15 +189,16 @@ export function formatSessionInspectMd(s: SessionAnalysis, breakdown?: ContextBr
     "",
     "## Eventos Relevantes na Curva (Cache Busts / Compactações / Troca de Modelo)",
     "",
-    "| Turno | Time | Evento | Fresh In | Cache Read | Total In | Δ In | Gap | Modelo |",
-    "| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
+    "| Turno | Time | Evento | Fresh In | Cache Read | Total In | Δ In | Out (Thk/Rep) | Gap | Modelo |",
+    "| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
   );
 
   const notable = s.turns.filter((t) => t.event !== "NORMAL" || t.genIdx === 0);
   for (const t of notable) {
     const gapStr = t.gapFromPrevMs !== null ? `${Math.round(t.gapFromPrevMs / 1000)}s` : "-";
+    const outCol = formatOutBreakdownCell(t.totalOutputTokens, t.thinkingTokens, t.replyTokens);
     lines.push(
-      `| ${t.genIdx} | ${formatTurnTime(t.timestampMs)} | ${t.event} | ${fmtNum(t.freshInputTokens)} | ${fmtNum(t.cacheReadTokens)} | ${fmtNum(t.totalInputTokens)} | ${t.deltaInputTokens >= 0 ? "+" : ""}${fmtNum(t.deltaInputTokens)} | ${gapStr} | ${t.modelLabel} |`,
+      `| ${t.genIdx} | ${formatTurnTime(t.timestampMs)} | ${t.event} | ${fmtNum(t.freshInputTokens)} | ${fmtNum(t.cacheReadTokens)} | ${fmtNum(t.totalInputTokens)} | ${t.deltaInputTokens >= 0 ? "+" : ""}${fmtNum(t.deltaInputTokens)} | ${outCol} | ${gapStr} | ${t.modelLabel} |`,
     );
   }
 

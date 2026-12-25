@@ -29,6 +29,9 @@ export interface SubagentTreeNode {
   currentContextTokens: number;
   totalFreshInput: number;
   totalCacheRead: number;
+  totalOutput: number;
+  totalThinking: number;
+  totalReply: number;
   mcpCalls: number;
   writeCalls: number;
   shellCalls: number;
@@ -46,9 +49,15 @@ export interface SubagentTreeRollup {
   maxChildPeakContextTokens: number;
   childrenFreshInput: number;
   childrenCacheRead: number;
+  childrenOutput: number;
+  childrenThinking: number;
+  childrenReply: number;
   combinedTurns: number;
   combinedFreshInput: number;
   combinedCacheRead: number;
+  combinedOutput: number;
+  combinedThinking: number;
+  combinedReply: number;
   combinedMcpCalls: number;
   combinedWriteCalls: number;
   combinedShellCalls: number;
@@ -156,6 +165,9 @@ function buildNode(input: SubagentTreeNodeInput, role: "parent" | "subagent"): S
     currentContextTokens,
     totalFreshInput: analysis.totalFreshInput,
     totalCacheRead: analysis.totalCacheRead,
+    totalOutput: analysis.totalOutput,
+    totalThinking: analysis.totalThinking,
+    totalReply: analysis.totalReply,
     mcpCalls,
     writeCalls,
     shellCalls,
@@ -192,6 +204,9 @@ export function buildSubagentTree(
   let zeroTurnCount = 0;
   let childrenFreshInput = 0;
   let childrenCacheRead = 0;
+  let childrenOutput = 0;
+  let childrenThinking = 0;
+  let childrenReply = 0;
   for (const c of childNodes) {
     if (c.peakContextTokens > maxChildPeakContextTokens) {
       maxChildPeakContextTokens = c.peakContextTokens;
@@ -199,11 +214,17 @@ export function buildSubagentTree(
     if (c.turns === 0) zeroTurnCount += 1;
     childrenFreshInput += c.totalFreshInput;
     childrenCacheRead += c.totalCacheRead;
+    childrenOutput += c.totalOutput;
+    childrenThinking += c.totalThinking;
+    childrenReply += c.totalReply;
   }
 
   let combinedTurns = 0;
   let combinedFreshInput = 0;
   let combinedCacheRead = 0;
+  let combinedOutput = 0;
+  let combinedThinking = 0;
+  let combinedReply = 0;
   let combinedMcpCalls = 0;
   let combinedWriteCalls = 0;
   let combinedShellCalls = 0;
@@ -213,6 +234,9 @@ export function buildSubagentTree(
     combinedTurns += n.turns;
     combinedFreshInput += n.totalFreshInput;
     combinedCacheRead += n.totalCacheRead;
+    combinedOutput += n.totalOutput;
+    combinedThinking += n.totalThinking;
+    combinedReply += n.totalReply;
     combinedMcpCalls += n.mcpCalls;
     combinedWriteCalls += n.writeCalls;
     combinedShellCalls += n.shellCalls;
@@ -229,9 +253,15 @@ export function buildSubagentTree(
       maxChildPeakContextTokens,
       childrenFreshInput,
       childrenCacheRead,
+      childrenOutput,
+      childrenThinking,
+      childrenReply,
       combinedTurns,
       combinedFreshInput,
       combinedCacheRead,
+      combinedOutput,
+      combinedThinking,
+      combinedReply,
       combinedMcpCalls,
       combinedWriteCalls,
       combinedShellCalls,

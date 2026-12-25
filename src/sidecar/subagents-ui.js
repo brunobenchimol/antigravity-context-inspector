@@ -45,6 +45,20 @@
     const errCls = r.combinedErrors > 0 ? "bd-dup-hi" : "";
     const chFresh = Number(r.childrenFreshInput || 0);
     const chCache = Number(r.childrenCacheRead || 0);
+    const chOut = Number(r.childrenOutput || 0);
+    const chThk = Number(r.childrenThinking || 0);
+    const chRep = Number(r.childrenReply || 0);
+    const combOut = Number(r.combinedOutput || 0);
+    const combThk = Number(r.combinedThinking || 0);
+    const combRep = Number(r.combinedReply || 0);
+    const chThkPct = chOut > 0 ? Math.round((chThk / chOut) * 100) : 0;
+    const combThkPct = combOut > 0 ? Math.round((combThk / combOut) * 100) : 0;
+    const outSummaryText = chOut > 0
+      ? `Sub Out: ${ctx.fmtK(chOut)} (${chThkPct}% thk)`
+      : combOut > 0
+        ? `Out: ${ctx.fmtK(combOut)} (${combThkPct}% thk)`
+        : "Sub Out: 0";
+    const outSummaryTip = `Children Output: ${ctx.fmt(chOut)} (Thinking: ${ctx.fmt(chThk)} · ${chThkPct}% | Reply: ${ctx.fmt(chRep)}) | Combined Output: ${ctx.fmt(combOut)} (Thinking: ${ctx.fmt(combThk)} · ${combThkPct}% | Reply: ${ctx.fmt(combRep)})`;
     return `<div class="sub-rollup">
       <div class="sub-rollup-grid">
         <div class="hyg-kv" title="${ctx.esc(`Parent Peak: ${ctx.fmt(r.parentPeakContextTokens)} tokens`)}">
@@ -66,6 +80,7 @@
       </div>
       <div class="bd-row">
         <span class="mono muted">MCP <span style="color:var(--ci-fg);">${r.combinedMcpCalls}</span> · Writes <span style="color:var(--ci-fg);">${r.combinedWriteCalls}</span> · Err <span class="${errCls}">${r.combinedErrors}</span></span>
+        <span class="mono muted nowrap tip" title="${ctx.esc(outSummaryTip)}">${ctx.esc(outSummaryText)}</span>
       </div>
     </div>`;
   }
@@ -80,7 +95,10 @@
         ? `${n.primaryModel} (all: ${n.models.join(", ")})`
         : n.primaryModel
       : n.statusNote || "0 turns / no model";
-    const rowTip = `${n.id} | ${isParent ? "Parent" : agentLabel} | Model: ${n.primaryModel || "—"} | Turns: ${n.turns} | Peak: ${ctx.fmt(n.peakContextTokens)} | Fresh: ${ctx.fmt(n.totalFreshInput)} | Cache: ${ctx.fmt(n.totalCacheRead)} | Duration: ${formatDuration(n.durationMs)}${n.statusNote ? ` | ${n.statusNote}` : ""}`;
+    const nOut = Number(n.totalOutput || 0);
+    const nThk = Number(n.totalThinking || 0);
+    const nRep = Number(n.totalReply || 0);
+    const rowTip = `${n.id} | ${isParent ? "Parent" : agentLabel} | Model: ${n.primaryModel || "—"} | Turns: ${n.turns} | Peak: ${ctx.fmt(n.peakContextTokens)} | Fresh: ${ctx.fmt(n.totalFreshInput)} | Cache: ${ctx.fmt(n.totalCacheRead)} | Output: ${ctx.fmt(nOut)} (Thinking: ${ctx.fmt(nThk)} | Reply: ${ctx.fmt(nRep)}) | Duration: ${formatDuration(n.durationMs)}${n.statusNote ? ` | ${n.statusNote}` : ""}`;
     const errTip = n.statusNote || `${n.errorCount} error(s)`;
 
     const leftHtml = isParent

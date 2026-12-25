@@ -367,8 +367,8 @@ describe("sidecar state helpers", () => {
     );
 
     const md = formatSessionInspectMd(session);
-    expect(md).toContain("| Turno | Time | Evento | Fresh In | Cache Read | Total In | Δ In | Gap | Modelo |");
-    expect(md).toContain("| 0 | 08/12 19:21:05 | NORMAL | 30,000 | 0 | 30,000 | +30,000 | - | Gemini 4 Hydrogen |");
-    expect(md).toContain("| 1 | — | CACHE_BUST | 32,000 | 0 | 32,000 | +2,000 | - | Gemini 4 Hydrogen |");
+    expect(md).toContain("| Turno | Time | Evento | Fresh In | Cache Read | Total In | Δ In | Out (Thk/Rep) | Gap | Modelo |");
+    expect(md).toContain("| 0 | 08/12 19:21:05 | NORMAL | 30,000 | 0 | 30,000 | +30,000 | 100 (50/50) | - | Gemini 4 Hydrogen |");
+    expect(md).toContain("| 1 | — | CACHE_BUST | 32,000 | 0 | 32,000 | +2,000 | 100 (50/50) | - | Gemini 4 Hydrogen |");
   });
 });

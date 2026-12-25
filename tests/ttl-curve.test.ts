@@ -39,6 +39,7 @@ function makeSession(conversationId: string, turns: TurnAnalysis[]): SessionAnal
     totalInput: turns.reduce((a, t) => a + t.totalInputTokens, 0),
     totalOutput: turns.reduce((a, t) => a + t.totalOutputTokens, 0),
     totalThinking: turns.reduce((a, t) => a + t.thinkingTokens, 0),
+    totalReply: turns.reduce((a, t) => a + t.replyTokens, 0),
     cacheHitRatio: 0.8,
     cacheBustCount: 0,
     ttlCacheBustCount: 0,

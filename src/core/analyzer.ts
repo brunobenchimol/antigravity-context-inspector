@@ -70,6 +70,7 @@ export interface SessionAnalysis {
   totalInput: number;
   totalOutput: number;
   totalThinking: number;
+  totalReply: number;
   cacheHitRatio: number;
   cacheBustCount: number;
   ttlCacheBustCount: number;
@@ -95,6 +96,8 @@ export interface AggregateReport {
   totalFreshInput: number;
   totalCacheRead: number;
   totalOutput: number;
+  totalThinking: number;
+  totalReply: number;
   avgTurn0FreshInput: number;
   avgPeakInput: number;
   weightedCacheHitRatio: number;
@@ -311,6 +314,7 @@ export function analyzeSession(
   const totalInput = totalFreshInput + totalCacheRead;
   const totalOutput = turns.reduce((a, b) => a + b.totalOutputTokens, 0);
   const totalThinking = turns.reduce((a, b) => a + b.thinkingTokens, 0);
+  const totalReply = turns.reduce((a, b) => a + b.replyTokens, 0);
   const peakInputTokens = turns.reduce((m, t) => Math.max(m, t.totalInputTokens), 0);
   const uniqueModelIds = new Set(
     effectiveGenTurns.map((t) => t.modelId).filter((m) => m && m !== "unknown"),
@@ -352,6 +356,7 @@ export function analyzeSession(
     totalInput,
     totalOutput,
     totalThinking,
+    totalReply,
     cacheHitRatio: totalInput > 0 ? totalCacheRead / totalInput : 0,
     cacheBustCount: turns.filter((t) => t.event === "CACHE_BUST" || t.event === "CACHE_BUST_TTL").length,
     ttlCacheBustCount: turns.filter((t) => t.event === "CACHE_BUST_TTL").length,
@@ -412,6 +417,8 @@ export function aggregateSessions(workspaceFilter: string, sessions: SessionAnal
     totalFreshInput,
     totalCacheRead,
     totalOutput: sessions.reduce((a, s) => a + s.totalOutput, 0),
+    totalThinking: sessions.reduce((a, s) => a + s.totalThinking, 0),
+    totalReply: sessions.reduce((a, s) => a + s.totalReply, 0),
     avgTurn0FreshInput: Math.round(sessions.reduce((a, s) => a + s.turn0FreshInput, 0) / n),
     avgPeakInput: Math.round(sessions.reduce((a, s) => a + s.peakInputTokens, 0) / n),
     weightedCacheHitRatio: totalInput > 0 ? totalCacheRead / totalInput : 0,

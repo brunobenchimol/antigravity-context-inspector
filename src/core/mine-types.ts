@@ -1,6 +1,7 @@
 import type { SessionSummary } from "../storage/driver.ts";
 import type { SessionAnalysis } from "./analyzer.ts";
 import type { ContextBreakdown } from "./context-breakdown.ts";
+import type { InlineScriptsReport } from "./inline-scripts.ts";
 import type { PrimaryProfile } from "./mine-normalize.ts";
 import type { ToolStepRecord } from "./steps.ts";
 import type { SubagentTreeReport } from "./subagent-tree.ts";
@@ -24,6 +25,7 @@ export interface MineOptions {
   domainPath?: string;
   includeSubagents?: boolean;
   withSubagents?: boolean;
+  expandInlineScripts?: boolean;
   sessionIds?: string[];
   nowMs?: number;
   externalCounts?: {
@@ -153,6 +155,7 @@ export interface MineReport {
   topEarlyReads: EarlyReadFileRow[];
   sessionScores: SessionScoreRow[];
   subagentTrees?: SubagentTreeReport[];
+  inlineScripts?: InlineScriptsReport;
 }
 
 export interface MineAccumulators {

@@ -355,7 +355,18 @@ function render() {
   el("kpiTotalIn").textContent = fmtK(s.totalInput);
   el("kpiFreshCache").textContent = `Fresh: ${fmtK(s.totalFreshInput)} | Cache: ${fmtK(s.totalCacheRead)}`;
   el("kpiTurns").textContent = String(s.turnCount);
-  el("kpiOutput").textContent = `Output: ${fmtK(s.totalOutput)}`;
+  const outTot = Number(s.totalOutput || 0);
+  if (outTot > 0) {
+    const outThk = Number(s.totalThinking || 0);
+    const outRep = typeof s.totalReply === "number" ? s.totalReply : Math.max(0, outTot - outThk);
+    const thkPctInt = Math.round((outThk / outTot) * 100);
+    const thkPctDec = ((outThk / outTot) * 100).toFixed(1);
+    el("kpiOutput").textContent = `Output: ${fmtK(outTot)} (Thk ${fmtK(outThk)} · ${thkPctInt}% | Rep ${fmtK(outRep)})`;
+    el("kpiOutput").title = `Output: ${fmt(outTot)} (Thinking: ${fmt(outThk)} · ${thkPctDec}% | Reply: ${fmt(outRep)})`;
+  } else {
+    el("kpiOutput").textContent = "Output: 0";
+    el("kpiOutput").title = "Output: 0";
+  }
   renderActiveSessions(lastState.activeSessions, s.conversationId);
   updateTtlClock();
 
@@ -373,10 +384,17 @@ function render() {
           const sign = t.deltaInputTokens >= 0 ? "+" : "";
           const time = formatTurnTime(t.timestampMs);
           const timeTitle = time.title ? ` title="${esc(time.title)}"` : "";
-          return `<tr><td>${t.genIdx}</td><td class="mono nowrap"${timeTitle}>${time.text}</td><td title="${esc(t.event)}">${esc(t.event)}</td><td class="r">${fmtK(t.freshInputTokens)}</td><td class="r">${fmtK(t.cacheReadTokens)}</td><td class="r">${sign}${fmtK(t.deltaInputTokens)}</td></tr>`;
+          const tOut = Number(t.totalOutputTokens || 0);
+          const tThk = Number(t.thinkingTokens || 0);
+          const tRep = Number(t.replyTokens || 0);
+          const outText = tOut > 0 ? `${fmtK(tOut)} · ${Math.round((tThk / tOut) * 100)}%` : "—";
+          const outTip = tOut > 0
+            ? `Output: ${fmt(tOut)} (Thinking: ${fmt(tThk)} | Reply: ${fmt(tRep)})`
+            : "Output: 0";
+          return `<tr><td>${t.genIdx}</td><td class="mono nowrap"${timeTitle}>${time.text}</td><td title="${esc(t.event)}">${esc(t.event)}</td><td class="r">${fmtK(t.freshInputTokens)}</td><td class="r">${fmtK(t.cacheReadTokens)}</td><td class="r">${sign}${fmtK(t.deltaInputTokens)}</td><td class="r nowrap" title="${esc(outTip)}">${outText}</td></tr>`;
         })
         .join("") ||
-      `<tr><td colspan="6" class="muted">${eventsOnly ? "No non-normal events in this session" : "No turns"}</td></tr>`;
+      `<tr><td colspan="7" class="muted">${eventsOnly ? "No non-normal events in this session" : "No turns"}</td></tr>`;
 
     el("paretoBody").innerHTML = (s.toolPareto || []).slice(0, 10)
       .map((p) => `<tr><td title="${esc(p.toolName)}">${esc(p.toolName)}</td><td class="r">${p.calls}</td><td class="r">+${fmtK(p.attributedDeltaTokens)}</td><td class="r">${fmtK(p.quadraticTokenCost)}</td></tr>`)

@@ -81,7 +81,8 @@ bun run dev report --workspace <project>
 # Autópsia detalhada turno a turno + composição da janela de contexto de uma sessão
 bun run dev inspect <conversation_id>
 bun run dev inspect <conversation_id> --mine         # anexa seção Higiene & Mineração da Sessão
-bun run dev inspect <conversation_id> --subagents    # (alias --tree) anexa Árvore de Subagentes & Rollup
+bun run dev inspect <conversation_id> --subagents    # (alias --tree) anexa Árvore de Subagentes & Rollup (com Out Thk/Rep)
+bun run dev inspect <conversation_id> --expand-inline-scripts  # anexa Drilldown de Scripts Inline (GROUP BY + detalhe por turno)
 
 # Composição detalhada da janela de contexto ativa (estilo /context; sem ID usa a sessão mais recente)
 bun run dev context [conversation_id]
@@ -100,6 +101,7 @@ bun run dev mine --help
 bun run dev mine --workspace <project> --min-turns 5 --days 30 --domain-path /cases/
 bun run dev mine --sessions <id1,id2>
 bun run dev mine --sessions <id1> --with-subagents   # expande filhos diretos e anexa Árvore & Rollup
+bun run dev mine --days 7 --expand-inline-scripts    # anexa Drilldown de Scripts Inline (GROUP BY multi-sessão)
 
 # Radar ao vivo multi-sessão no terminal (baixo I/O com cache por assinatura .db/-wal)
 bun run dev watch
@@ -120,7 +122,7 @@ A interface do Sidecar é padronizada em inglês para alinhar com os termos téc
 | :--- | :--- |
 | **Cabeçalho & `↻ Refresh` Global + `Auto`** | O botão compacto **`↻ Refresh`** no cabeçalho (ao lado da versão/relógio) unifica a atualização em todas as abas: em `Live` e `Turns & AUC`, atualiza `/api/state` e recarrega em paralelo (`forceRefresh: true`) apenas os accordions atualmente abertos (`Subagents`, `Context Breakdown`, `Session Hygiene`); em `TTL Curve`, re-executa a varredura da curva TTL. Ao lado dele, o toggle **`Auto`** (ligado por padrão, persistido em `localStorage`) arma uma contagem regressiva de **30s** (`↻ Refresh · <N>s`) quando algum accordion aberto fica desatualizado, executando *throttle* sem reset em rajadas, pausando quando oculto ou em `TTL Curve` e disparando `forceRefresh: false` no ciclo automático; desligar **`Auto`** mantém o aviso manual (`New turns` / `Updates`). |
 | **Seletor de Sessão & `Workspace: · Model`** | O seletor lista apenas conversas raiz (exibindo `· N sub` quando houver subagentes) e permanece ancorado na raiz mesmo durante *drilldown* em um subagente. Abaixo dele, exibe o workspace detectado e o `primaryModel` da sessão em foco. |
-| **Subagents (N)** *(ancorado, sob demanda)* | Pill accordion logo abaixo de `Workspace:` (visível em `Live` e `Turns & AUC`, oculto em `TTL Curve`, fechado por padrão). Ao expandir, chama `POST /api/subagent-tree` (cache LRU de 10 raízes por assinatura WAL combinada) e exibe grade **2×2** de **Rollup** (`Parent Peak`, `Max Child Peak`, `Subagents Fresh / Cache`, `Combined Fresh / Cache`), linha `MCP / Writes / Err` e lista clicável cronológica (`ID`, `Parent` / `[agentName]`, modelo, `turns`, `peak`, `duration`, tags `ERR`/`MCP`/`W`). Clicar em qualquer nó alterna o foco preservando o estado aberto/fechado de `Context Breakdown` e `Session Hygiene` dentro da mesma família e exibe `↳ <shortId> [agentName]` + **`← Parent`** para retorno imediato. |
+| **Subagents (N)** *(ancorado, sob demanda)* | Pill accordion logo abaixo de `Workspace:` (visível em `Live` e `Turns & AUC`, oculto em `TTL Curve`, fechado por padrão). Ao expandir, chama `POST /api/subagent-tree` (cache LRU de 10 raízes por assinatura WAL combinada) e exibe grade **4×1** (responsiva 2×2) de **Rollup** (`Parent Peak`, `Max Child Peak`, `Subagents Fresh / Cache`, `Combined Fresh / Cache`), linha `MCP / Writes / Err` + `Sub Out (% thk)` (com tooltip completo `Children` / `Combined` de `Thinking` e `Reply`) e lista clicável cronológica (`ID`, `Parent` / `[agentName]`, modelo, `turns`, `peak`, `duration`, tags `ERR`/`MCP`/`W`, com `Output / Thinking / Reply` no tooltip). Clicar em qualquer nó alterna o foco preservando o estado aberto/fechado de `Context Breakdown` e `Session Hygiene` dentro da mesma família e exibe `↳ <shortId> [agentName]` + **`← Parent`** para retorno imediato. |
 | **Context Bar & Zones** | Ocupação atual da janela de contexto em relação ao limite do modelo:<br>• **`HEALTHY`** (`< 160k`): faixa segura.<br>• **`NEAR 200K`** (`160k–199k`): aproximação da troca de faixa.<br>• **`LONG-CTX ≥200K`** (`200k–299k`): faixa de contexto longo (maior consumo de cota).<br>• **`EVICTION ≥300K`** (`≥ 300k`): zona crítica com maior risco de despejo de cache (*eviction*). |
 | **Context Breakdown** *(sob demanda)* | Accordion colapsável dentro do card de Contexto (fechado por padrão; nunca roda no polling de 5s). Ao expandir, chama `POST /api/context-breakdown` (cache em memória por assinatura `.db`/`-wal`) e exibe barra empilhada, **Fixed Overhead** (`System`, `Tools`, `Rules`, `Skills`, `Subagents`, `Plugins`, `MCP`), **Dynamic Window** ordenado dos maiores vilões para os menores, **Top Duplicate Reads** (top 5 arquivos relidos) e modo (`snapshot` vs `fallback`). Colapsa ao trocar de conversa raiz, preserva estado aberto/fechado ao navegar entre pai ↔ subagentes da mesma família (recarregando se aberto) e exibe `New turns available · Refresh` sem recálculo automático caso cheguem novos turnos enquanto aberto. |
 | **Prompt Cache TTL (5 min idle)** | Cronômetro regressivo de **inatividade entre turnos** (não é o tempo total da sessão). Cada nova mensagem ou chamada de ferramenta zera o relógio para `05:00`. Se atingir `00:00` (`EXPIRED`), o próximo turno paga reidratação (*Fresh Input*) e volta a aquecer o cache. *(Diferente das janelas de renovação de cota de 5 horas / 7 dias do Antigravity.)* |
@@ -129,7 +131,7 @@ A interface do Sidecar é padronizada em inglês para alinhar com os termos téc
 | **Cache Hit (Global / Last)** | Percentual de tokens de entrada servidos a partir do *Prompt Cache*: acumulado da sessão inteira (`Global`) vs. turno mais recente (`Last`). |
 | **Busts (`X TTL`)** | Eventos de **Cache Bust** (perda abrupta de cache exigindo reprocessamento completo). **`TTL`** indica quantos ocorreram por pausa superior a 5 minutos; os demais ocorrem por troca de modelo, mutação no prefixo ou *eviction* sob contexto alto. |
 | **Total Input (`Fresh` \| `Cache`)** | Soma acumulada de tokens enviados ao modelo ao longo de todos os turnos da sessão, quebrada entre tokens cobrados integralmente (`Fresh`) e tokens lidos em cache (`Cache`). |
-| **Turns / Output** | Total de turnos de geração (`gen_metadata`) e tokens de saída gerados pelo modelo. |
+| **Turns / Output** | Total de turnos de geração (`gen_metadata`) e quebra exata de tokens de saída gerados pelo modelo (`Output: total (Thk X · % | Rep Y)` baseada nos campos protobuf `f9`/`f10`, com totais exatos no tooltip). |
 | **Active Sessions (≤60m)** | Radar clicável exibindo até 5 sessões ativas na última hora (`Session`, `Context`, `TTL`, `Cache`). Clicar em uma linha fixa imediatamente aquela conversa no monitor superior (sincronizado com o seletor). |
 
 ### Aba `Turns & AUC`
@@ -142,6 +144,7 @@ A interface do Sidecar é padronizada em inglês para alinhar com os termos téc
 | **Event** | Classificação do turno (`NORMAL`, `CACHE_BUST`, `MODEL_SWITCH`, `COMPACTION`, etc.). |
 | **Fresh / Cache** | Tokens de entrada não cacheados (`Fresh`) e servidos do cache (`Cache`) naquele turno específico. |
 | **Δ / Δ In** | Crescimento líquido da janela de contexto (em tokens) atribuído àquele turno ou ferramenta. |
+| **Out** | Tokens de saída gerados naquele turno e percentual de raciocínio (`total · %t`), com detalhamento exato de `Thinking` vs. `Reply` no tooltip. |
 | **AUC** | **Area Under the Curve (Custo Quadrático):** `tokens injetados × turnos restantes na sessão`. Como o histórico inteiro é reenviado a cada novo turno, ler um arquivo grande no turno 2 custa ordens de grandeza a mais do que lê-lo perto do fim da sessão. |
 | **Top 10 Tools (AUC)** | Ranking das ferramentas (`read_file`, `run_command`, `edit_file`, etc.) que mais geraram tráfego acumulado na sessão. |
 | **Top 10 Injections** | Os 10 eventos individuais (arquivo ou comando) com maior custo quadrático (`AUC`) na sessão atual. |

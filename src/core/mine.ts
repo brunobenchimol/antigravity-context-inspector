@@ -30,6 +30,7 @@ import {
   DEFAULT_BASELINE_T0,
   extractReadBreakdownSummary,
 } from "./mine-attribution.ts";
+import { buildInlineScriptsReport, extractInlineScriptEvents } from "./inline-scripts.ts";
 import { buildSubagentTree, type SubagentTreeReport } from "./subagent-tree.ts";
 
 export * from "./mine-types.ts";
@@ -415,6 +416,19 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
     }
   }
 
+  const inlineScripts = options.expandInlineScripts
+    ? buildInlineScriptsReport(
+        valid.flatMap((v) =>
+          extractInlineScriptEvents({
+            sessionId: v.summary.conversationId,
+            analysis: v.analysis,
+            toolSteps: v.toolSteps,
+            workspaceUris: v.summary.workspaceUris,
+          }),
+        ),
+      )
+    : undefined;
+
   return {
     header: {
       validSessions: valid.length,
@@ -448,5 +462,6 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
     topEarlyReads,
     sessionScores,
     ...(withSubagents ? { subagentTrees } : {}),
+    ...(inlineScripts ? { inlineScripts } : {}),
   };
 }

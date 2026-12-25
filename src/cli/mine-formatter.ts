@@ -1,4 +1,5 @@
 import type { MineReport } from "../core/mine.ts";
+import { formatMineInlineScriptsMd } from "./inline-scripts-formatter.ts";
 import { formatSubagentTreesMd } from "./subagent-formatter.ts";
 
 export {
@@ -24,6 +25,7 @@ co-edições, Passo 0 e placar de leituras na janela ativa).
 Opções:
   --sessions <id1,id2,...>   Filtra IDs/prefixos específicos diretamente (ignora --days e --min-turns)
   --with-subagents           Com --sessions, expande filhos diretos e anexa Árvore de Subagentes & Rollup
+  --expand-inline-scripts    Anexa drilldown GROUP BY de comandos em buckets inline (*:inline_script, ps:inventory)
   --workspace <all|nome>     Filtro case-insensitive por workspace (padrão: all)
   --min-turns <N>            Mínimo de turnos gen_metadata por sessão (padrão: 5)
   --days <N>                 Filtra sessões modificadas nos últimos N dias
@@ -271,6 +273,10 @@ export function formatMineReportMd(r: MineReport): string {
 
   if (r.subagentTrees && r.subagentTrees.length > 0) {
     lines.push("", formatSubagentTreesMd(r.subagentTrees));
+  }
+
+  if (r.inlineScripts) {
+    lines.push("", formatMineInlineScriptsMd(r.inlineScripts));
   }
 
   return lines.join("\n");
