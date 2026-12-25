@@ -107,6 +107,7 @@ function discoverInstallCandidates(explicitTarget?: string): InstallCandidate[] 
 }
 
 function parseTargetFlag(argv: string[]): string | undefined {
+  if (argv.includes("--all")) return "all";
   const idx = argv.indexOf("--target");
   if (idx !== -1 && argv[idx + 1]) return argv[idx + 1];
   const eq = argv.find((a) => a.startsWith("--target="));
@@ -123,7 +124,15 @@ async function chooseTargets(
     process.exit(1);
   }
 
-  if (targetFlag === "all") return candidates;
+  if (targetFlag === "all") {
+    console.log(
+      `\nModo --all (não-interativo): instalando em ${candidates.length} ambiente(s) detectado(s):`,
+    );
+    for (const c of candidates) {
+      console.log(`  - [${c.source}] ${c.geminiRoot} (${c.sessionDbCount} sessões .db)`);
+    }
+    return candidates;
+  }
   if (candidates.length === 1) return candidates;
 
   if (!stdin.isTTY) {

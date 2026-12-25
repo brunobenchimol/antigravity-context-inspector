@@ -1,6 +1,6 @@
 {
   "name": "antigravity-context-inspector",
-  "version": "1.3.4",
+  "version": "1.3.5-dev",
   "type": "module",
   "bin": {
     "agy-ctx": "./src/cli/index.ts"

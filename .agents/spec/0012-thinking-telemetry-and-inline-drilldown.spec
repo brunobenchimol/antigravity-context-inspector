@@ -52,7 +52,7 @@ Especificação SDD para:
     * `totalOutput > 0`: `Output: 32.9k (Thk 18.6k · 57% | Rep 14.3k)` com tooltip completo (`Output: 32,872 (Thinking: 18,592 · 56.6% | Reply: 14,280)`).
     * `totalOutput === 0`: `Output: 0`.
 * **Aba `Turns & AUC` (`src/sidecar/index.html`, `src/sidecar/client.js`):**
-  * Separa **`Out`** (`3.3k`, `545`, ou `—` quando `0`; tooltip do cabeçalho `Total output tokens (Thinking + Reply)`) e **`Thk %`** (`52%`, `71%`, ou `—` quando `0`; tooltip do cabeçalho `Thinking share of output tokens`) em duas colunas alinhadas à direita, ambas exibindo o tooltip completo por linha (`Output: 3,338 (Thinking: 1,740 | Reply: 1,598)`), com `<colgroup>` rebalanceado (`5% / 21% / 18% / 11% / 11% / 12% / 11% / 11%`) para preservar `Time`, `Δ`, `Out` e `Thk %` sem truncamento.
+  * Separa **`Out`** (`3.3k`, `545`, ou `—` quando `0`; tooltip do cabeçalho `Total output tokens (Thinking + Reply)`) e **`Thk %`** (`52%`, `71%`, ou `—` quando `0`; tooltip do cabeçalho `Thinking share of output tokens`) em duas colunas alinhadas à direita, ambas exibindo o tooltip completo por linha (`Output: 3,338 (Thinking: 1,740 | Reply: 1,598)`), com `<colgroup>` compacto fixo nas colunas de índice/data/números e `Event` flexível (`28px / 114px / auto / 54px / 56px / 60px / 52px / 46px`) para preservar `Time`, `Δ`, `Out` e `Thk %` sem truncamento.
 * **Accordion `Subagents` (`src/sidecar/subagents-ui.js`):**
   * Mantém a grade `.sub-rollup-grid` 4×1 intacta.
   * Na linha de metadados (`MCP · Writes · Err`), acrescenta recorte compacto de saída (ex.: `Sub Out: 42.1k (64% thk)` ou `Out: 0` quando zero) com tooltip detalhando `Children` e `Combined` (`Output / Thinking / Reply`).

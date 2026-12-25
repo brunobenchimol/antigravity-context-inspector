@@ -33,6 +33,8 @@ tests/               # Testes determinísticos (bun test)
 
 * **Spec-First:** novas funcionalidades ou mudanças arquiteturais exigem uma SPEC numerada em `.agents/spec/NNNN-nome.spec` aprovada antes da implementação.
 * **Teto modular:** manter arquivos-fonte em **≤ 500 linhas**. Extrair lógica pura (como `src/sidecar/state.ts`) para viabilizar testes unitários sem acoplar ao runtime do host.
+* **Versionamento em desenvolvimento (`-dev`):** ao abrir trabalho para uma próxima release `X.Y.Z`, atualizar `package.json` para `"X.Y.Z-dev"` para identificar builds de desenvolvimento na UI/CLI; remover `-dev` (`"X.Y.Z"`) apenas no commit final de release (`chore(release): bump version to X.Y.Z`) antes de criar a tag.
+* **Instalação local multi-ambiente:** usar `bun run install:plugin -- --all` para sincronizar automaticamente todas as instalações locais detectadas do Antigravity durante validação e fechamento de release.
 * **Micro-commits atômicos:** um commit por unidade coesa (`feat(...)`, `fix(...)`, `docs(...)`).
 * **Uso econômico de contexto:** ao explorar múltiplos arquivos, prefira leitura cirúrgica ou delegação read-only via `invoke_subagent`. Não releia arquivos grandes já presentes no histórico.
 
@@ -46,11 +48,13 @@ bun test            # 100% dos testes passando sem SKIP
 bun run build:plugin
 ```
 
-Para instalar localmente no Antigravity App após validar:
+Para instalar localmente no Antigravity App após validar (sincronizando todos os ambientes detectados sem prompt):
 
 ```bash
-bun run install:plugin
+bun run install:plugin -- --all
 ```
+
+*(Para seleção interativa ou destino específico, use `bun run install:plugin` ou `bun run install:plugin -- --target <caminho>`.)*
 
 ---
 

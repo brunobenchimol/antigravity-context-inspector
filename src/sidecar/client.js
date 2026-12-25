@@ -392,7 +392,7 @@ function render() {
           const outTip = tOut > 0
             ? `Output: ${fmt(tOut)} (Thinking: ${fmt(tThk)} | Reply: ${fmt(tRep)})`
             : "Output: 0";
-          return `<tr><td>${t.genIdx}</td><td class="mono nowrap"${timeTitle}>${time.text}</td><td title="${esc(t.event)}">${esc(t.event)}</td><td class="r">${fmtK(t.freshInputTokens)}</td><td class="r">${fmtK(t.cacheReadTokens)}</td><td class="r">${sign}${fmtK(t.deltaInputTokens)}</td><td class="r nowrap" title="${esc(outTip)}">${outText}</td><td class="r nowrap" title="${esc(outTip)}">${thkText}</td></tr>`;
+          return `<tr><td class="nowrap">${t.genIdx}</td><td class="mono nowrap"${timeTitle}>${time.text}</td><td title="${esc(t.event)}">${esc(t.event)}</td><td class="r nowrap">${fmtK(t.freshInputTokens)}</td><td class="r nowrap">${fmtK(t.cacheReadTokens)}</td><td class="r nowrap">${sign}${fmtK(t.deltaInputTokens)}</td><td class="r nowrap" title="${esc(outTip)}">${outText}</td><td class="r nowrap" title="${esc(outTip)}">${thkText}</td></tr>`;
         })
         .join("") ||
       `<tr><td colspan="8" class="muted">${eventsOnly ? "No non-normal events in this session" : "No turns"}</td></tr>`;
