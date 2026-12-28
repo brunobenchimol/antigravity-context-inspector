@@ -31,13 +31,36 @@
     return arr.length > 3 ? `${head} +${arr.length - 3}` : head;
   }
 
+  function cleanSessionLabel(sessionId, sessionTitle, agentName) {
+    const normId = String(sessionId || "").trim().toLowerCase();
+    const shortId = normId.slice(0, 8);
+    const isRedundant = (val) => {
+      const s = String(val || "").trim().toLowerCase();
+      return !s || s === normId || (shortId.length > 0 && s === shortId);
+    };
+    const title = String(sessionTitle || "").trim();
+    if (!isRedundant(title)) return title;
+    const agent = String(agentName || "").trim().replace(/^\[+|\]+$/g, "").trim();
+    return !isRedundant(agent) ? `[${agent}]` : "";
+  }
+
+  function formatCurrentSessionPill(sessionId, sessionTitle, agentName) {
+    const sid = String(sessionId || "").trim();
+    if (!sid) return "No active session";
+    const label = cleanSessionLabel(sid, sessionTitle, agentName);
+    return `Session: ${sid.slice(0, 8)}${label ? ` — ${label}` : ""}`;
+  }
+
   function renderKpiStrip(data, ctx) {
     const r = data.report;
     const h = r.header;
     const k = data.kpis || {};
     const isCurrent = data.scope === "current";
+    const primaryScore = r.sessionScores && r.sessionScores[0];
+    const scoreAgent = primaryScore && primaryScore.conversationId === data.sessionId ? primaryScore.agentName : "";
+    const curLabel = isCurrent ? cleanSessionLabel(data.sessionId, data.sessionTitle, scoreAgent) : "";
     const scopeSub = isCurrent
-      ? data.sessionTitle || (data.sessionId ? data.sessionId.slice(0, 8) : "Current")
+      ? curLabel || (data.sessionId ? data.sessionId.slice(0, 8) : "Current")
       : `Last ${data.days}d · ${data.workspace ? compactPath(data.workspace) : "All ws"}`;
     const inlinePct = Number(k.inlineSharePct || 0);
     const inlineCls = inlinePct >= 30 ? "bd-dup-hi" : "";
@@ -389,6 +412,8 @@
 
   window.MineRender = {
     isInlineBucket,
+    cleanSessionLabel,
+    formatCurrentSessionPill,
     renderMineContent,
   };
 })();

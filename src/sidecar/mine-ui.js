@@ -1,6 +1,6 @@
 (function () {
   let ctx = null;
-  let scope = "days";
+  let scope = "current";
   let days = 5;
   let workspace = "";
   let withSubagents = false;
@@ -15,16 +15,46 @@
 
   const byId = (id) => document.getElementById(id);
 
-  function resolveSessionId() {
-    if (currentSessionIdOverride) return currentSessionIdOverride;
+  function sameSessionId(a, b) {
+    const la = String(a || "").trim().toLowerCase();
+    const lb = String(b || "").trim().toLowerCase();
+    if (!la || !lb) return false;
+    return la === lb || la.startsWith(lb) || lb.startsWith(la);
+  }
+
+  function resolveContextSessionId() {
     return ctx && typeof ctx.getActiveSessionId === "function" ? ctx.getActiveSessionId() || "" : "";
   }
 
+  function resolveSessionId() {
+    if (currentSessionIdOverride) return currentSessionIdOverride;
+    return resolveContextSessionId();
+  }
+
   function resolveSessionTitle() {
-    if (data && data.scope === "current" && data.sessionTitle) return data.sessionTitle;
-    return ctx && typeof ctx.getActiveSessionTitle === "function"
-      ? ctx.getActiveSessionTitle() || ""
-      : "";
+    const sid = resolveSessionId();
+    if (data && data.scope === "current" && sameSessionId(data.sessionId, sid)) {
+      return data.sessionTitle || "";
+    }
+    const ctxSid = resolveContextSessionId();
+    if (sid && sameSessionId(ctxSid, sid) && ctx && typeof ctx.getActiveSessionTitle === "function") {
+      return ctx.getActiveSessionTitle() || "";
+    }
+    return "";
+  }
+
+  function resolveSessionAgentName() {
+    const sid = resolveSessionId();
+    if (data && data.scope === "current" && sameSessionId(data.sessionId, sid)) {
+      const scores = data.report && data.report.sessionScores;
+      const match = Array.isArray(scores) ? scores.find((s) => sameSessionId(s.conversationId, sid)) : null;
+      if (match && match.agentName) return match.agentName;
+    }
+    const ctxSid = resolveContextSessionId();
+    if (sid && sameSessionId(ctxSid, sid) && ctx && typeof ctx.getActiveSessionAgentName === "function") {
+      return ctx.getActiveSessionAgentName() || "";
+    }
+    return "";
   }
 
   function syncWorkspaceOptions(workspaces) {
@@ -73,11 +103,16 @@
       if (isCurrent) {
         const sid = resolveSessionId();
         const title = resolveSessionTitle();
-        const text = sid
-          ? `Session: ${sid.slice(0, 8)}${title ? ` — ${title}` : ""}`
-          : "No active session";
+        const agentName = resolveSessionAgentName();
+        const render = window.MineRender;
+        const cleanLabel = render && typeof render.cleanSessionLabel === "function"
+          ? render.cleanSessionLabel(sid, title, agentName)
+          : title;
+        const text = render && typeof render.formatCurrentSessionPill === "function"
+          ? render.formatCurrentSessionPill(sid, title, agentName)
+          : sid ? `Session: ${sid.slice(0, 8)}${cleanLabel ? ` — ${cleanLabel}` : ""}` : "No active session";
         curLabel.textContent = text;
-        curLabel.title = sid ? `${sid}${title ? ` — ${title}` : ""}` : text;
+        curLabel.title = sid ? `${sid}${cleanLabel ? ` — ${cleanLabel}` : ""}` : text;
       }
     }
 
@@ -274,7 +309,56 @@
       ctx = helpers;
     },
     bind,
-    onTabActivated() {
+    onTabActivated(opts) {
+      const fromTab = opts && opts.fromTab ? opts.fromTab : "";
+      const fromSessionTab = fromTab === "live" || fromTab === "turns";
+      if (fromSessionTab) {
+        currentSessionIdOverride = "";
+        const activeSid = resolveContextSessionId();
+        if (activeSid) {
+          scope = "current";
+          syncControls();
+          runMine(false);
+          return;
+        }
+        scope = "days";
+        days = 5;
+        syncControls();
+        if (!loaded || !data || data.scope !== "days" || data.days !== 5) {
+          if (!loading) runMine(false);
+        } else {
+          renderContent();
+        }
+        return;
+      }
+      if (fromTab === "ttl") {
+        if (scope === "current") {
+          const activeSid = resolveSessionId();
+          if (!activeSid) {
+            scope = "days";
+            days = 5;
+            syncControls();
+            if (!loaded || !data || data.scope !== "days" || data.days !== 5) {
+              if (!loading) runMine(false);
+            } else {
+              renderContent();
+            }
+            return;
+          }
+          if (!loaded || !data || data.scope !== "current" || !sameSessionId(data.sessionId, activeSid)) {
+            syncControls();
+            runMine(false);
+            return;
+          }
+        } else if (!loaded && !loading) {
+          syncControls();
+          runMine(false);
+          return;
+        }
+        syncControls();
+        renderContent();
+        return;
+      }
       syncControls();
       if (!loaded && !loading) {
         runMine(false);

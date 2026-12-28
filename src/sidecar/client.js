@@ -70,6 +70,7 @@ function collapseAllAccordions() {
 }
 
 function setTab(tab, opts) {
+  const prevTab = activeTab;
   activeTab = tab;
   el("tabLive").classList.toggle("active", tab === "live");
   el("tabTurns").classList.toggle("active", tab === "turns");
@@ -78,7 +79,7 @@ function setTab(tab, opts) {
   render();
   if (refreshController) refreshController.sync();
   if (tab === "ttl" && !ttlLoaded && !ttlLoading) fetchTtlCurve(false);
-  if (tab === "mine" && mineUi && !(opts && opts.skipAutoLoad)) mineUi.onTabActivated();
+  if (tab === "mine" && mineUi && !(opts && opts.skipAutoLoad)) mineUi.onTabActivated({ fromTab: prevTab });
 }
 
 function openMineForCurrentSession(sessionId) {
@@ -117,6 +118,7 @@ const uiHelpers = {
   onOpenSessionFromMine: openSessionFromMine,
   getActiveSessionId: () => (lastState && lastState.session ? lastState.session.conversationId : pinnedId || ""),
   getActiveSessionTitle: () => (lastState && lastState.session ? lastState.session.title || "" : ""),
+  getActiveSessionAgentName: () => (lastState && lastState.agentName ? lastState.agentName : ""),
   onLoadingChange: () => { if (refreshController) refreshController.sync(); },
 };
 for (const ui of [breakdownUi, hygieneUi, subagentsUi, mineUi]) { if (ui) { ui.init(uiHelpers); ui.bind(); } }

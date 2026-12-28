@@ -92,6 +92,24 @@ function normalizeWorkspace(raw?: string): string {
   return !trimmed || trimmed.toLowerCase() === "all" ? "" : trimmed;
 }
 
+function isRedundantSessionLabel(label: string, conversationId: string): boolean {
+  const norm = label.trim().toLowerCase();
+  if (!norm) return true;
+  const normId = conversationId.trim().toLowerCase();
+  return norm === normId || (normId.length > 0 && norm === normId.slice(0, 8));
+}
+
+export function formatMineSessionTitle(
+  conversationId: string,
+  title: string | null | undefined,
+  agentLabel?: string | null,
+): string {
+  const cleanTitle = (title ?? "").trim();
+  if (!isRedundantSessionLabel(cleanTitle, conversationId)) return cleanTitle;
+  const cleanAgent = (agentLabel ?? "").trim().replace(/^\[+|\]+$/g, "").trim();
+  return !isRedundantSessionLabel(cleanAgent, conversationId) ? `[${cleanAgent}]` : "";
+}
+
 function toSessionSummary(conversationId: string, mtimeMs: number, hint: SummaryHint | null | undefined): SessionSummary {
   const isoFallback = mtimeMs > 0 ? new Date(mtimeMs).toISOString() : "";
   if (!hint) {
@@ -384,9 +402,14 @@ export class MineApiService {
       elapsedMs,
     });
 
+    const sessionTitle = formatMineSessionTitle(
+      resolved.id,
+      rootSummary.title,
+      rootSummary.agentName || rootLoaded.input?.subagentType,
+    );
     return this.finalizeResponse(
       filterKey, walSignature,
-      { scope: "current", days, sessionId: resolved.id, sessionTitle: rootSummary.title, workspace: "", withSubagents, workspaces: collectWindowWorkspaces([rootSummary]) },
+      { scope: "current", days, sessionId: resolved.id, sessionTitle, workspace: "", withSubagents, workspaces: collectWindowWorkspaces([rootSummary]) },
       report, inputs, elapsedMs, nowMs,
     );
   }

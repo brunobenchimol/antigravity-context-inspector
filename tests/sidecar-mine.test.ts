@@ -1,10 +1,14 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_CONTEXT_LIMIT } from "../src/core/live-metrics.ts";
-import { MAX_MINE_CACHE_ENTRIES, MineApiService } from "../src/sidecar/mine-api.ts";
+import {
+  formatMineSessionTitle,
+  MAX_MINE_CACHE_ENTRIES,
+  MineApiService,
+} from "../src/sidecar/mine-api.ts";
 
 const tempDirs: string[] = [];
 const enc = new TextEncoder();
@@ -381,5 +385,57 @@ describe("MineApiService (/api/mine)", () => {
       svc.getMineReport({ scope: "current", sessionId: `lru-${i}` }, nowMs);
     }
     expect(svc.getCacheSize()).toBe(MAX_MINE_CACHE_ENTRIES);
+  });
+
+  test("scope 'current': deduplicates id — id labels and formats subagent sessionTitle, pill, and KPI subtext", () => {
+    expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "", "ingestor_extractor")).toBe("[ingestor_extractor]");
+    expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "4326f2e4", "ingestor_extractor")).toBe("[ingestor_extractor]");
+    expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "4326f2e4-aaaa-bbbb", "[ingestor_extractor]")).toBe("[ingestor_extractor]");
+    expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "4326f2e4", "")).toBe("");
+    expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "4326f2e4-aaaa-bbbb", "4326f2e4")).toBe("");
+    expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "Real Title", "ingestor_extractor")).toBe("Real Title");
+
+    const root = makeTempDir();
+    const convDir = join(root, "conversations");
+    const snapDir = join(root, "snapshots");
+    const summariesPath = join(root, "conversation_summaries.db");
+    mkdirSync(convDir, { recursive: true });
+    const nowMs = 1_760_000_000_000;
+    const recentIso = new Date(nowMs - 60_000).toISOString();
+    const subId = "4326f2e4-1111-2222-3333";
+    const plainId = "9988aabb-1111-2222-3333";
+
+    createSummariesDb(summariesPath, [
+      { id: "parent-1", title: "Parent Session", workspaces: ["/repos/demo"], mtimeIso: recentIso },
+      { id: subId, title: "4326f2e4", workspaces: ["/repos/demo"], mtimeIso: recentIso, parentId: "parent-1", agentName: "ingestor_extractor" },
+      { id: plainId, title: "", workspaces: ["/repos/demo"], mtimeIso: recentIso },
+    ]);
+    createSessionDb(join(convDir, `${subId}.db`), 2, [], nowMs - 60_000);
+    createSessionDb(join(convDir, `${plainId}.db`), 2, [], nowMs - 60_000);
+
+    const svc = new MineApiService(convDir, summariesPath, snapDir);
+    const subRes = svc.getMineReport({ scope: "current", sessionId: subId }, nowMs);
+    expect(subRes.error).toBeUndefined();
+    expect(subRes.sessionTitle).toBe("[ingestor_extractor]");
+
+    const plainRes = svc.getMineReport({ scope: "current", sessionId: plainId }, nowMs);
+    expect(plainRes.error).toBeUndefined();
+    expect(plainRes.sessionTitle).toBe("");
+
+    // Execute real mine-render.js helpers against API responses
+    const renderWin: { MineRender?: { formatCurrentSessionPill: (id: string, title: string, agent?: string) => string; renderMineContent: (d: unknown, s: unknown, c: unknown) => string } } = {};
+    new Function("window", readFileSync(join(import.meta.dir, "../src/sidecar/mine-render.js"), "utf8"))(renderWin);
+    const mr = renderWin.MineRender!;
+    expect(mr.formatCurrentSessionPill(subId, subRes.sessionTitle)).toBe("Session: 4326f2e4 — [ingestor_extractor]");
+    expect(mr.formatCurrentSessionPill(plainId, "9988aabb")).toBe("Session: 9988aabb");
+    expect(mr.formatCurrentSessionPill(plainId, plainId)).toBe("Session: 9988aabb");
+
+    const fmtCtx = { fmt: (n: number) => String(n), fmtK: (n: number) => String(n), fmtPct: (n: number) => `${n}%`, esc: (s: string) => s };
+    const subHtml = mr.renderMineContent(subRes, { inlineExpanded: false }, fmtCtx);
+    expect(subHtml).toContain("[ingestor_extractor]");
+    expect(subHtml).not.toContain("4326f2e4 — 4326f2e4");
+    const plainHtml = mr.renderMineContent(plainRes, { inlineExpanded: false }, fmtCtx);
+    expect(plainHtml).not.toContain("9988aabb — 9988aabb");
+    expect(plainHtml).toContain("9988aabb");
   });
 });
