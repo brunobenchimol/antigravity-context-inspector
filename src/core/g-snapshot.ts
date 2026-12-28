@@ -1,3 +1,4 @@
+import { parseReadResultMeta, type ReadResultMeta } from "./file-read-intervals.ts";
 import { decodeMessage, getBytes, getString, getVarint, type WireField } from "./protobuf.ts";
 
 export interface SnapshotContextCategory {
@@ -24,6 +25,7 @@ export interface SnapshotMessage {
   stepIdx: number;
   rawBytes: number;
   toolCalls: SnapshotToolCall[];
+  readResultMeta?: ReadResultMeta;
 }
 
 export interface GenSnapshotPayload {
@@ -68,15 +70,23 @@ function parseSnapshotMessage(buf: Uint8Array): SnapshotMessage {
     }
   }
 
+  const role = getVarint(m, 2);
+  const textBytesObj = getBytes(m, 3);
+  const readResultMeta =
+    role === 4 && textBytesObj && textBytesObj.length > 0
+      ? parseReadResultMeta(textDecoder.decode(textBytesObj))
+      : undefined;
+
   return {
-    role: getVarint(m, 2),
+    role,
     tokens: getVarint(m, 4),
-    textBytes: getBytes(m, 3)?.length ?? 0,
+    textBytes: textBytesObj?.length ?? 0,
     thinkingBytes: getBytes(m, 11)?.length ?? 0,
     callId: getString(m, 7),
     stepIdx: getVarint(m, 18),
     rawBytes: buf.length,
     toolCalls,
+    ...(readResultMeta !== undefined ? { readResultMeta } : {}),
   };
 }
 

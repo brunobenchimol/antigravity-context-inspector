@@ -1,6 +1,7 @@
 (function () {
   const CATEGORY_COLORS = {
     "File Reads (Unique)": "var(--ci-cat-reads)",
+    "File Reads (Paginated)": "var(--ci-cat-paginated)",
     "File Reads (Duplicate)": "var(--ci-cat-dup)",
     "File Writes / Edits": "var(--ci-cat-writes)",
     "Command Outputs": "var(--ci-cat-cmd)",

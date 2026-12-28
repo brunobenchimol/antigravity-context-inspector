@@ -248,13 +248,18 @@
         const topDupNote = s.topDuplicatePath
           ? ` | Top dup: ${s.topDuplicatePath} (${s.topDuplicateReads}x, ~${ctx.fmt(s.topDuplicateTokens)} tok)`
           : "";
-        const tip = `${s.conversationId} | ${s.title} | Workspace: ${s.workspaceLabel} | Profile: ${s.profile} | Model: ${s.primaryModel || "—"} | Turns: ${s.turns} | Context: ${ctx.fmt(s.currentContextTokens)} | Unique: ${s.uniqueReadsCount} (~${ctx.fmt(s.uniqueReadsTokens)}) | Dup: ${s.duplicateReadsCount} (~${ctx.fmt(s.duplicateReadsTokens)})${topDupNote} | Click to open in Turns & AUC`;
+        const pagNote =
+          (s.paginatedReadsCount || 0) > 0 || (s.paginatedReadsTokens || 0) > 0
+            ? ` | Paginated: ${s.paginatedReadsCount} (~${ctx.fmt(s.paginatedReadsTokens)})`
+            : "";
+        const tip = `${s.conversationId} | ${s.title} | Workspace: ${s.workspaceLabel} | Profile: ${s.profile} | Model: ${s.primaryModel || "—"} | Turns: ${s.turns} | Context: ${ctx.fmt(s.currentContextTokens)} | Unique: ${s.uniqueReadsCount} (~${ctx.fmt(s.uniqueReadsTokens)})${pagNote} | Dup: ${s.duplicateReadsCount} (~${ctx.fmt(s.duplicateReadsTokens)})${topDupNote} | Click to open in Turns & AUC`;
+        const cellTip = `Unique: ${s.uniqueReadsCount} (~${ctx.fmt(s.uniqueReadsTokens)})${pagNote} | Dup: ${s.duplicateReadsCount} (~${ctx.fmt(s.duplicateReadsTokens)})`;
         return `<tr class="active-row" data-mine-session-id="${ctx.esc(s.conversationId)}" title="${ctx.esc(tip)}">
           <td>${ctx.esc(prefix + label)}</td>
           <td class="mono muted nowrap" title="${ctx.esc(s.primaryModel || "—")}">${ctx.esc(abbreviateModel(s.primaryModel))}</td>
           <td class="r nowrap">${ctx.fmt(s.turns)}</td>
           <td class="r nowrap">${ctx.fmtK(s.currentContextTokens)}</td>
-          <td class="r nowrap ${dupCls}">${ctx.esc(readsText)}</td>
+          <td class="r nowrap ${dupCls}" title="${ctx.esc(cellTip)}">${ctx.esc(readsText)}</td>
         </tr>`;
       })
       .join("");

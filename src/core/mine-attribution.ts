@@ -15,6 +15,9 @@ export interface ReadBreakdownSummary {
   uniqueReadsCount: number;
   uniqueReadsTokens: number;
   uniqueShareOfContext: number;
+  paginatedReadsCount: number;
+  paginatedReadsTokens: number;
+  paginatedShareOfContext: number;
   duplicateReadsCount: number;
   duplicateReadsTokens: number;
   duplicateShareOfContext: number;
@@ -92,14 +95,19 @@ export function computeIdleSplit(
 
 export function extractReadBreakdownSummary(breakdown: ContextBreakdown): ReadBreakdownSummary {
   const uniqueCat = breakdown.dynamicCategories.find((c) => c.category === "File Reads (Unique)");
+  const paginatedCat = breakdown.dynamicCategories.find((c) => c.category === "File Reads (Paginated)");
   const dupCat = breakdown.dynamicCategories.find((c) => c.category === "File Reads (Duplicate)");
   const currentContextTokens = breakdown.currentContextTokens;
   const uniqueReadsCount = uniqueCat?.count ?? 0;
   const uniqueReadsTokens = uniqueCat?.tokens ?? 0;
+  const paginatedReadsCount = paginatedCat?.count ?? 0;
+  const paginatedReadsTokens = paginatedCat?.tokens ?? 0;
   const duplicateReadsCount = dupCat?.count ?? 0;
   const duplicateReadsTokens = dupCat?.tokens ?? 0;
   const uniqueShareOfContext =
     uniqueCat?.shareOfContext ?? (currentContextTokens > 0 ? uniqueReadsTokens / currentContextTokens : 0);
+  const paginatedShareOfContext =
+    paginatedCat?.shareOfContext ?? (currentContextTokens > 0 ? paginatedReadsTokens / currentContextTokens : 0);
   const duplicateShareOfContext =
     dupCat?.shareOfContext ?? (currentContextTokens > 0 ? duplicateReadsTokens / currentContextTokens : 0);
 
@@ -109,6 +117,9 @@ export function extractReadBreakdownSummary(breakdown: ContextBreakdown): ReadBr
     uniqueReadsCount,
     uniqueReadsTokens,
     uniqueShareOfContext,
+    paginatedReadsCount,
+    paginatedReadsTokens,
+    paginatedShareOfContext,
     duplicateReadsCount,
     duplicateReadsTokens,
     duplicateShareOfContext,

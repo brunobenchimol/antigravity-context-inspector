@@ -1,8 +1,21 @@
+import {
+  extractReadArgsMeta,
+  FileReadIntervalTracker,
+  mergeReadRangeMeta,
+  normalizeReadPath,
+  partitionReadTokens,
+  type ReadClassification,
+  type ReadRangeMeta,
+  type ReadResultMeta,
+} from "./file-read-intervals.ts";
 import type { SnapshotMessage } from "./g-snapshot.ts";
 import type { ToolStepRecord } from "./steps.ts";
 
+export { normalizeReadPath };
+
 export type DynamicCategoryName =
   | "File Reads (Unique)"
+  | "File Reads (Paginated)"
   | "File Reads (Duplicate)"
   | "File Writes / Edits"
   | "Command Outputs"
@@ -32,7 +45,8 @@ export interface ReadPathAcc {
 export interface DynamicWalkState {
   buckets: Map<DynamicCategoryName, DynamicBucketAcc>;
   seenReads: Map<string, ReadPathAcc>;
-  callReadState: Map<string, { normalizedPath: string; isDuplicate: boolean }>;
+  tracker: FileReadIntervalTracker;
+  callReadState: Map<string, ReadClassification>;
   callToolName: Map<string, string>;
 }
 
@@ -47,15 +61,6 @@ const FILE_WRITE_TOOLS = new Set([
   "multi_replace_file_content",
 ]);
 const COMMAND_TOOLS = new Set(["run_command"]);
-
-export function normalizeReadPath(rawPath: string): string {
-  const trimmed = rawPath.trim().replace(/^file:\/\/\//i, "").replace(/\\/g, "/");
-  const collapsed = trimmed.replace(/\/{2,}/g, "/");
-  if (/^[a-zA-Z]:\//.test(collapsed)) {
-    return collapsed[0]!.toLowerCase() + collapsed.slice(1);
-  }
-  return collapsed;
-}
 
 function extractPathFromArgsJson(argsJson: string): string {
   if (!argsJson) return "";
@@ -103,6 +108,7 @@ function createWalkState(): DynamicWalkState {
   return {
     buckets: new Map(),
     seenReads: new Map(),
+    tracker: new FileReadIntervalTracker(),
     callReadState: new Map(),
     callToolName: new Map(),
   };
@@ -125,26 +131,67 @@ function registerFileRead(
   state: DynamicWalkState,
   callId: string,
   rawPath: string,
-): { normalizedPath: string; isDuplicate: boolean } {
-  const normalizedPath = rawPath ? normalizeReadPath(rawPath) : "";
-  if (!normalizedPath) return { normalizedPath: "", isDuplicate: false };
+  rangeMeta?: Partial<ReadRangeMeta> | null,
+): ReadClassification {
+  const cls = state.tracker.recordRead(rawPath, rangeMeta);
+  if (!cls.normalizedPath) return cls;
 
-  const existing = state.seenReads.get(normalizedPath);
+  const existing = state.seenReads.get(cls.normalizedPath);
   if (!existing) {
-    state.seenReads.set(normalizedPath, {
+    state.seenReads.set(cls.normalizedPath, {
       displayPath: rawPath.trim(),
       reads: 1,
-      duplicateReads: 0,
+      duplicateReads: cls.hasDuplicate ? 1 : 0,
       rawDuplicateTokens: 0,
     });
-    if (callId) state.callReadState.set(callId, { normalizedPath, isDuplicate: false });
-    return { normalizedPath, isDuplicate: false };
+  } else {
+    existing.reads += 1;
+    if (cls.hasDuplicate) existing.duplicateReads += 1;
   }
 
-  existing.reads += 1;
-  existing.duplicateReads += 1;
-  if (callId) state.callReadState.set(callId, { normalizedPath, isDuplicate: true });
-  return { normalizedPath, isDuplicate: true };
+  if (callId) state.callReadState.set(callId, cls);
+  return cls;
+}
+
+function recordPartitionedRead(
+  state: DynamicWalkState,
+  cls: ReadClassification,
+  tokens: number,
+  countBlocks: boolean,
+): void {
+  const part = partitionReadTokens(tokens, cls);
+  if (part.uniqueTokens > 0 || (countBlocks && cls.kind === "unique")) {
+    addWalkBucket(state, "File Reads (Unique)", part.uniqueTokens, countBlocks ? 1 : 0);
+  }
+  if (part.paginatedTokens > 0 || (countBlocks && cls.kind === "paginated")) {
+    const cnt = countBlocks && (cls.kind === "paginated" || part.paginatedTokens > 0) ? 1 : 0;
+    addWalkBucket(state, "File Reads (Paginated)", part.paginatedTokens, cnt);
+  }
+  if (part.duplicateTokens > 0 || (countBlocks && cls.kind === "duplicate")) {
+    const cnt = countBlocks && (cls.kind === "duplicate" || part.duplicateTokens > 0) ? 1 : 0;
+    addWalkBucket(state, "File Reads (Duplicate)", part.duplicateTokens, cnt);
+    if (part.duplicateTokens > 0 && cls.normalizedPath) {
+      const acc = state.seenReads.get(cls.normalizedPath);
+      if (acc) acc.rawDuplicateTokens += part.duplicateTokens;
+    }
+  }
+}
+
+function buildEffectiveRangeMeta(
+  argsJson: string,
+  step: ToolStepRecord | undefined,
+  role4Meta: ReadResultMeta | undefined,
+): ReadRangeMeta {
+  const argsMeta = extractReadArgsMeta(argsJson);
+  const startLine = argsMeta.startLine ?? step?.readRange?.startLine ?? null;
+  const endLine = argsMeta.endLine ?? step?.readRange?.endLine ?? null;
+  if (role4Meta) {
+    return mergeReadRangeMeta({ startLine, endLine }, role4Meta);
+  }
+  if (step?.readRange) {
+    return { ...step.readRange, startLine, endLine };
+  }
+  return mergeReadRangeMeta({ startLine, endLine }, null);
 }
 
 function attributeRole2Message(
@@ -153,17 +200,18 @@ function attributeRole2Message(
   state: DynamicWalkState,
   toolByCallId: Map<string, ToolStepRecord>,
   toolByStepIdx: Map<number, ToolStepRecord>,
+  role4MetaByCallId: Map<string, ReadResultMeta>,
 ): void {
   interface Part {
     category: DynamicCategoryName;
     weight: number;
-    dupPath: string;
+    readCls: ReadClassification | null;
     countDelta: number;
   }
 
   const parts: Part[] = [];
   if (msg.textBytes > 0) {
-    parts.push({ category: "Conversation & Summary", weight: msg.textBytes, dupPath: "", countDelta: 1 });
+    parts.push({ category: "Conversation & Summary", weight: msg.textBytes, readCls: null, countDelta: 1 });
   }
 
   let toolBytesSum = 0;
@@ -175,25 +223,30 @@ function attributeRole2Message(
     if (tc.callId && toolName) state.callToolName.set(tc.callId, toolName);
 
     let category: DynamicCategoryName;
-    let dupPath = "";
+    let readCls: ReadClassification | null = null;
     if (FILE_READ_TOOLS.has(toolName)) {
-      const rawPath = extractPathFromArgsJson(tc.argsJson) || step?.target || "";
-      const readInfo = registerFileRead(state, tc.callId, rawPath);
-      category = readInfo.isDuplicate ? "File Reads (Duplicate)" : "File Reads (Unique)";
-      if (readInfo.isDuplicate) dupPath = readInfo.normalizedPath;
+      const rawPath = extractPathFromArgsJson(tc.argsJson) || step?.targetPath || step?.target || "";
+      const role4Meta = tc.callId ? role4MetaByCallId.get(tc.callId) : undefined;
+      const rangeMeta = buildEffectiveRangeMeta(tc.argsJson, step, role4Meta);
+      readCls = registerFileRead(state, tc.callId, rawPath, rangeMeta);
+      category = "File Reads (Unique)";
     } else {
+      if (FILE_WRITE_TOOLS.has(toolName)) {
+        const rawPath = extractPathFromArgsJson(tc.argsJson) || step?.targetPath || step?.target || "";
+        if (rawPath) state.tracker.invalidate(rawPath);
+      }
       category = classifyNonReadTool(toolName);
     }
 
     toolBytesSum += tc.argsBytes;
-    parts.push({ category, weight: Math.max(1, tc.argsBytes + toolName.length), dupPath, countDelta: 0 });
+    parts.push({ category, weight: Math.max(1, tc.argsBytes + toolName.length), readCls, countDelta: 0 });
 
     if (tc.thoughtSignatureBytes > 0) {
       sigBytesSum += tc.thoughtSignatureBytes;
       parts.push({
         category: "Protocol & Signatures",
         weight: tc.thoughtSignatureBytes,
-        dupPath: "",
+        readCls: null,
         countDelta: 0,
       });
     }
@@ -205,17 +258,17 @@ function attributeRole2Message(
   );
   const protocolBytes = msg.thinkingBytes + envelopeBytes;
   if (protocolBytes > 0 || parts.length === 0) {
-    parts.push({ category: "Protocol & Signatures", weight: Math.max(1, protocolBytes), dupPath: "", countDelta: 1 });
+    parts.push({ category: "Protocol & Signatures", weight: Math.max(1, protocolBytes), readCls: null, countDelta: 1 });
   }
 
   const allocated = apportionIntegers(parts.map((p) => p.weight), msgTokens);
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i]!;
     const tok = allocated[i] ?? 0;
-    addWalkBucket(state, p.category, tok, p.countDelta);
-    if (p.dupPath && tok > 0) {
-      const acc = state.seenReads.get(p.dupPath);
-      if (acc) acc.rawDuplicateTokens += tok;
+    if (p.readCls) {
+      recordPartitionedRead(state, p.readCls, tok, false);
+    } else {
+      addWalkBucket(state, p.category, tok, p.countDelta);
     }
   }
 }
@@ -228,6 +281,7 @@ export function attributeSnapshotMessages(
   const stepTypeByIdx = new Map<number, number>();
   const toolByStepIdx = new Map<number, ToolStepRecord>();
   const toolByCallId = new Map<string, ToolStepRecord>();
+  const role4MetaByCallId = new Map<string, ReadResultMeta>();
 
   for (const s of steps) {
     stepTypeByIdx.set(s.stepIdx, s.stepType);
@@ -238,26 +292,27 @@ export function attributeSnapshotMessages(
   }
 
   for (const m of messages) {
+    if (m.role === 4 && m.callId && m.readResultMeta) {
+      role4MetaByCallId.set(m.callId, m.readResultMeta);
+    }
+  }
+
+  for (const m of messages) {
     const msgTokens = m.tokens > 0 ? m.tokens : Math.max(1, Math.round(m.rawBytes / BYTES_PER_TOKEN));
     if (m.role === 1) {
       addWalkBucket(state, "Conversation & Summary", msgTokens, 1);
     } else if (m.role === 2) {
-      attributeRole2Message(m, msgTokens, state, toolByCallId, toolByStepIdx);
+      attributeRole2Message(m, msgTokens, state, toolByCallId, toolByStepIdx, role4MetaByCallId);
     } else if (m.role === 4) {
       const step = (m.callId ? toolByCallId.get(m.callId) : undefined) ?? toolByStepIdx.get(m.stepIdx);
       const toolName = step?.toolName || (m.callId ? state.callToolName.get(m.callId) : undefined) || "unknown";
 
       if (FILE_READ_TOOLS.has(toolName)) {
         const cached = m.callId ? state.callReadState.get(m.callId) : undefined;
-        const readInfo = cached ?? registerFileRead(state, m.callId, step?.target || "");
-        const category: DynamicCategoryName = readInfo.isDuplicate
-          ? "File Reads (Duplicate)"
-          : "File Reads (Unique)";
-        addWalkBucket(state, category, msgTokens, 1);
-        if (readInfo.isDuplicate && readInfo.normalizedPath) {
-          const acc = state.seenReads.get(readInfo.normalizedPath);
-          if (acc) acc.rawDuplicateTokens += msgTokens;
-        }
+        const rangeMeta = buildEffectiveRangeMeta("", step, m.readResultMeta);
+        const cls =
+          cached ?? registerFileRead(state, m.callId, step?.targetPath || step?.target || "", rangeMeta);
+        recordPartitionedRead(state, cls, msgTokens, true);
       } else {
         addWalkBucket(state, classifyNonReadTool(toolName), msgTokens, 1);
       }
@@ -280,16 +335,13 @@ export function reconstructDynamicFromSteps(steps: ContextStepRef[]): DynamicWal
     const estTokens = Math.max(1, Math.round((ts.argsBytes + ts.resultBytes) / BYTES_PER_TOKEN));
 
     if (FILE_READ_TOOLS.has(ts.toolName)) {
-      const readInfo = registerFileRead(state, ts.callId, ts.target);
-      const category: DynamicCategoryName = readInfo.isDuplicate
-        ? "File Reads (Duplicate)"
-        : "File Reads (Unique)";
-      addWalkBucket(state, category, estTokens, 1);
-      if (readInfo.isDuplicate && readInfo.normalizedPath) {
-        const acc = state.seenReads.get(readInfo.normalizedPath);
-        if (acc) acc.rawDuplicateTokens += estTokens;
-      }
+      const cls = registerFileRead(state, ts.callId, ts.targetPath || ts.target, ts.readRange ?? null);
+      recordPartitionedRead(state, cls, estTokens, true);
     } else {
+      if (FILE_WRITE_TOOLS.has(ts.toolName)) {
+        const rawPath = ts.targetPath || ts.target;
+        if (rawPath) state.tracker.invalidate(rawPath);
+      }
       addWalkBucket(state, classifyNonReadTool(ts.toolName), estTokens, 1);
     }
   }

@@ -22,6 +22,11 @@ export function formatSessionHygieneMd(h: SessionHygieneReport): string {
     lines.push(`| \`${a.code}\` | **${a.severity}** | ${escMd(a.message)} |`);
   }
 
+  const pagPart =
+    aw.paginatedReadsCount > 0 || aw.paginatedReadsTokens > 0
+      ? ` \\| Paginados: ${fmtNum(aw.paginatedReadsCount)} · ${fmtNum(aw.paginatedReadsTokens)} (${fmtPct(aw.paginatedShareOfContext)})`
+      : "";
+
   lines.push(
     "",
     "### Identidade, Prefixo & Passo 0",
@@ -33,7 +38,7 @@ export function formatSessionHygieneMd(h: SessionHygieneReport): string {
     `| Δ T0 Ocioso (Fresh / Cache Est.) | ${fmtNum(id.idleT0FreshEst)} / ${fmtNum(id.idleT0CacheEst)} (MCP calls: ${fmtNum(id.mcpCalls)}) |`,
     `| Passo 0 — Subagentes | ${s0.usedSubagent ? `sim (${fmtNum(s0.subagentCount)}, Δ ${fmtNum(s0.subagentDelta)})` : "não"} |`,
     `| Passo 0 — Sonda Implícita T1–T3 | ${s0.implicitProbeT1T3 ? "sim" : "não"} (Early Read AUC: ${fmtNum(s0.earlyReadAuc)}) |`,
-    `| Janela Ativa — File Reads (\`${aw.mode}\`) | Únicos: ${fmtNum(aw.uniqueReadsCount)} · ${fmtNum(aw.uniqueReadsTokens)} (${fmtPct(aw.uniqueShareOfContext)}) \\| Duplicados: ${fmtNum(aw.duplicateReadsCount)} · ${fmtNum(aw.duplicateReadsTokens)} (${aw.duplicateSharePct.toFixed(1)}%) |`,
+    `| Janela Ativa — File Reads (\`${aw.mode}\`) | Únicos: ${fmtNum(aw.uniqueReadsCount)} · ${fmtNum(aw.uniqueReadsTokens)} (${fmtPct(aw.uniqueShareOfContext)})${pagPart} \\| Duplicados: ${fmtNum(aw.duplicateReadsCount)} · ${fmtNum(aw.duplicateReadsTokens)} (${aw.duplicateSharePct.toFixed(1)}%) |`,
   );
 
   if (s0.topEarlyReads.length > 0) {

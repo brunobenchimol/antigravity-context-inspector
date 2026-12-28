@@ -225,12 +225,12 @@ export function formatMineReportMd(r: MineReport): string {
     "",
     `## Tabela 5 — Placar por Sessão (Janela Ativa & Releituras)${scoreNote}`,
     "",
-    "| Session | Workspace | Perfil | Modelo | Turnos | T0 Fresh | Ctx Atual | Reads Únicos | Reads Duplicados | Top Duplicado |",
-    "| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
+    "| Session | Workspace | Perfil | Modelo | Turnos | T0 Fresh | Ctx Atual | Reads Únicos | Reads Paginados | Reads Duplicados | Top Duplicado |",
+    "| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
   );
 
   if (shownScores.length === 0) {
-    lines.push("| *(nenhuma sessão válida)* | — | — | — | 0 | 0 | 0 | 0 · 0 (0.0%) | 0 · 0 (0.0%) | — |");
+    lines.push("| *(nenhuma sessão válida)* | — | — | — | 0 | 0 | 0 | 0 · 0 (0.0%) | 0 · 0 (0.0%) | 0 · 0 (0.0%) | — |");
   } else {
     for (const s of shownScores) {
       const subPrefix = s.parentConversationId ? "↳ " : "";
@@ -243,12 +243,13 @@ export function formatMineReportMd(r: MineReport): string {
             ? `${escMd(s.primaryModel)} (+${s.models.length - 1})`
             : escMd(s.primaryModel);
       const uniqCol = `${fmtNum(s.uniqueReadsCount)} · ${fmtNum(s.uniqueReadsTokens)} (${fmtPct(s.uniqueShareOfContext)})`;
+      const pagCol = `${fmtNum(s.paginatedReadsCount)} · ${fmtNum(s.paginatedReadsTokens)} (${fmtPct(s.paginatedShareOfContext)})`;
       const dupCol = `${fmtNum(s.duplicateReadsCount)} · ${fmtNum(s.duplicateReadsTokens)} (${fmtPct(s.duplicateShareOfContext)})`;
       const topDupCol = s.topDuplicatePath
         ? `\`${escMd(s.topDuplicatePath)}\` (${s.topDuplicateReads}x · ${fmtNum(s.topDuplicateTokens)})`
         : "—";
       lines.push(
-        `| ${sessLabel} | ${escMd(s.workspaceLabel)} | \`${s.profile}\` | ${modelCol} | ${fmtNum(s.turns)} | ${fmtNum(s.t0Fresh)} | ${fmtNum(s.currentContextTokens)} | ${uniqCol} | ${dupCol} | ${topDupCol} |`,
+        `| ${sessLabel} | ${escMd(s.workspaceLabel)} | \`${s.profile}\` | ${modelCol} | ${fmtNum(s.turns)} | ${fmtNum(s.t0Fresh)} | ${fmtNum(s.currentContextTokens)} | ${uniqCol} | ${pagCol} | ${dupCol} | ${topDupCol} |`,
       );
     }
 
@@ -256,17 +257,21 @@ export function formatMineReportMd(r: MineReport): string {
       let totTurns = 0;
       let totUniqCnt = 0;
       let totUniqTok = 0;
+      let totPagCnt = 0;
+      let totPagTok = 0;
       let totDupCnt = 0;
       let totDupTok = 0;
       for (const s of r.sessionScores) {
         totTurns += s.turns;
         totUniqCnt += s.uniqueReadsCount;
         totUniqTok += s.uniqueReadsTokens;
+        totPagCnt += s.paginatedReadsCount;
+        totPagTok += s.paginatedReadsTokens;
         totDupCnt += s.duplicateReadsCount;
         totDupTok += s.duplicateReadsTokens;
       }
       lines.push(
-        `| **Total (${fmtNum(r.sessionScores.length)} sessões)** | — | — | — | **${fmtNum(totTurns)}** | — | — | **${fmtNum(totUniqCnt)} · ${fmtNum(totUniqTok)}** | **${fmtNum(totDupCnt)} · ${fmtNum(totDupTok)}** | — |`,
+        `| **Total (${fmtNum(r.sessionScores.length)} sessões)** | — | — | — | **${fmtNum(totTurns)}** | — | — | **${fmtNum(totUniqCnt)} · ${fmtNum(totUniqTok)}** | **${fmtNum(totPagCnt)} · ${fmtNum(totPagTok)}** | **${fmtNum(totDupCnt)} · ${fmtNum(totDupTok)}** | — |`,
       );
     }
   }

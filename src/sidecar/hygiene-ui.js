@@ -162,8 +162,9 @@
         <tbody class="mono">${editRows.join("")}</tbody>
       </table>` : '<div class="muted">No non-transient file writes</div>'}
       <div class="hyg-subhdr muted">Active Window File Reads (${ctx.esc(aw.mode)})</div>
-      <div class="bd-row">
+      <div class="bd-row" style="flex-wrap:wrap;gap:4px 10px;">
         <span>Unique: <span class="mono">${ctx.fmt(aw.uniqueReadsCount)} · ${ctx.fmtK(aw.uniqueReadsTokens)} (${ctx.fmtPct(aw.uniqueShareOfContext)})</span></span>
+        ${aw.paginatedReadsCount > 0 || aw.paginatedReadsTokens > 0 ? `<span>Paginated: <span class="mono">${ctx.fmt(aw.paginatedReadsCount)} · ${ctx.fmtK(aw.paginatedReadsTokens)} (${ctx.fmtPct(aw.paginatedShareOfContext)})</span></span>` : ""}
         <span class="${dupCls}">Dup: <span class="mono">${ctx.fmt(aw.duplicateReadsCount)} · ${ctx.fmtK(aw.duplicateReadsTokens)} (${Number(aw.duplicateSharePct || 0).toFixed(1)}%)</span></span>
       </div>
       ${topDupLine}

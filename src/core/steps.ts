@@ -1,4 +1,10 @@
 import {
+  extractReadArgsMeta,
+  mergeReadRangeMeta,
+  parseReadResultMeta,
+  type ReadRangeMeta,
+} from "./file-read-intervals.ts";
+import {
   decodeMessage,
   decodeTimestampMs,
   getBytes,
@@ -24,6 +30,7 @@ export interface ToolStepRecord {
   createdAtMs: number | null;
   completedAtMs: number | null;
   genIdxRef: number | null;
+  readRange?: ReadRangeMeta;
 }
 
 export type ParsedStep = ToolStepRecord;
@@ -40,6 +47,7 @@ const TARGET_KEYS = [
   "ServerName",
 ] as const;
 const RUN_CMD_EXIT_ERR_RE = /^Command exited with code ([1-9]\d*)\b/i;
+const FILE_READ_TOOLS = new Set(["read_file", "view_file"]);
 
 function extractArgsFields(
   toolName: string,
@@ -118,6 +126,15 @@ export function parseToolStep(
 
   const fields = extractArgsFields(toolName, argsJson);
   const isError = hasError || status === 4 || status === 7 || isRunCommandNonZeroExit(toolName, resultTextBytes);
+  let readRange: ReadRangeMeta | undefined;
+  if (FILE_READ_TOOLS.has(toolName)) {
+    const argsMeta = extractReadArgsMeta(argsJson);
+    const resultText =
+      resultTextBytes && resultTextBytes.length > 0
+        ? new TextDecoder("utf-8", { fatal: false }).decode(resultTextBytes)
+        : "";
+    readRange = mergeReadRangeMeta(argsMeta, resultText ? parseReadResultMeta(resultText) : null);
+  }
 
   return {
     stepIdx,
@@ -137,6 +154,7 @@ export function parseToolStep(
     createdAtMs: decodeTimestampMs(getBytes(meta, 1)),
     completedAtMs: decodeTimestampMs(getBytes(meta, 8)),
     genIdxRef: genIdxRaw > 0 || refBytes ? genIdxRaw : null,
+    ...(readRange !== undefined ? { readRange } : {}),
   };
 }
 

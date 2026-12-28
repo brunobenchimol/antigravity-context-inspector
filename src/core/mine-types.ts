@@ -135,6 +135,9 @@ export interface SessionScoreRow {
   uniqueReadsCount: number;
   uniqueReadsTokens: number;
   uniqueShareOfContext: number;
+  paginatedReadsCount: number;
+  paginatedReadsTokens: number;
+  paginatedShareOfContext: number;
   duplicateReadsCount: number;
   duplicateReadsTokens: number;
   duplicateShareOfContext: number;
