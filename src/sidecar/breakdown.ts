@@ -23,6 +23,7 @@ export interface DecodedSessionWithBreakdown {
   toolSteps: ToolStepRecord[];
   breakdown: ContextBreakdown;
   subagentType: string | null;
+  taskTitle: string | null;
 }
 
 /**
@@ -66,8 +67,10 @@ export function decodeSessionWithBreakdown(
     contextLimitTokens: chosenTurn?.contextLimitTokens,
   });
 
-  const subagentType = genTurns.find((g) => g.subagentType)?.subagentType ?? null;
-  return { analysis, toolSteps, breakdown, subagentType };
+  const subagentType =
+    genTurns.find((g) => g.subagentType)?.subagentType ?? raw.subagentMeta?.agentName ?? null;
+  const taskTitle = raw.subagentMeta?.taskTitle ?? null;
+  return { analysis, toolSteps, breakdown, subagentType, taskTitle };
 }
 
 export interface ContextBreakdownRequest {

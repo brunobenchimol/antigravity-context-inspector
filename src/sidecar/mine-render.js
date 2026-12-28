@@ -31,23 +31,31 @@
     return arr.length > 3 ? `${head} +${arr.length - 3}` : head;
   }
 
-  function cleanSessionLabel(sessionId, sessionTitle, agentName) {
+  function cleanSessionLabel(sessionId, sessionTitle, agentName, taskTitle) {
     const normId = String(sessionId || "").trim().toLowerCase();
     const shortId = normId.slice(0, 8);
     const isRedundant = (val) => {
       const s = String(val || "").trim().toLowerCase();
-      return !s || s === normId || (shortId.length > 0 && s === shortId);
+      return !s || s === "(sem título)" || s === "(direto do .db)" || s === normId || (shortId.length > 0 && s === shortId);
     };
-    const title = String(sessionTitle || "").trim();
-    if (!isRedundant(title)) return title;
-    const agent = String(agentName || "").trim().replace(/^\[+|\]+$/g, "").trim();
-    return !isRedundant(agent) ? `[${agent}]` : "";
+    const role = String(agentName || "").trim().replace(/^\[+|\]+$/g, "").trim();
+    const cleanRole = isRedundant(role) ? "" : role;
+    const normTask = (val) => {
+      const s = String(val || "").trim();
+      if (isRedundant(s)) return "";
+      if (cleanRole && s.replace(/^\[+|\]+$/g, "").trim().toLowerCase() === cleanRole.toLowerCase()) return "";
+      return s;
+    };
+    const chosenTask = normTask(taskTitle) || normTask(sessionTitle);
+    if (chosenTask && cleanRole) return `${chosenTask} [${cleanRole}]`;
+    if (chosenTask) return chosenTask;
+    return cleanRole ? `[${cleanRole}]` : "";
   }
 
-  function formatCurrentSessionPill(sessionId, sessionTitle, agentName) {
+  function formatCurrentSessionPill(sessionId, sessionTitle, agentName, taskTitle) {
     const sid = String(sessionId || "").trim();
     if (!sid) return "No active session";
-    const label = cleanSessionLabel(sid, sessionTitle, agentName);
+    const label = cleanSessionLabel(sid, sessionTitle, agentName, taskTitle);
     return `Session: ${sid.slice(0, 8)}${label ? ` — ${label}` : ""}`;
   }
 
@@ -56,9 +64,10 @@
     const h = r.header;
     const k = data.kpis || {};
     const isCurrent = data.scope === "current";
-    const primaryScore = r.sessionScores && r.sessionScores[0];
-    const scoreAgent = primaryScore && primaryScore.conversationId === data.sessionId ? primaryScore.agentName : "";
-    const curLabel = isCurrent ? cleanSessionLabel(data.sessionId, data.sessionTitle, scoreAgent) : "";
+    const primaryScore = r.sessionScores && r.sessionScores.find((s) => s.conversationId === data.sessionId);
+    const scoreAgent = primaryScore ? primaryScore.agentName : "";
+    const scoreTask = primaryScore ? primaryScore.taskTitle : "";
+    const curLabel = isCurrent ? cleanSessionLabel(data.sessionId, data.sessionTitle, scoreAgent, scoreTask) : "";
     const scopeSub = isCurrent
       ? curLabel || (data.sessionId ? data.sessionId.slice(0, 8) : "Current")
       : `Last ${data.days}d · ${data.workspace ? compactPath(data.workspace) : "All ws"}`;
@@ -261,7 +270,9 @@
     const rows = scores
       .map((s) => {
         const prefix = s.parentConversationId ? "↳ " : "";
-        const label = s.agentName && s.parentConversationId ? `[${s.agentName}] ${s.title}` : s.title || s.conversationId.slice(0, 8);
+        const label =
+          cleanSessionLabel(s.conversationId, s.title, s.agentName, s.taskTitle) ||
+          s.conversationId.slice(0, 8);
         const dupCls = s.duplicateReadsTokens > 0 ? "bd-dup-hi" : "";
         const dupPart =
           s.duplicateReadsTokens > 0
@@ -275,10 +286,10 @@
           (s.paginatedReadsCount || 0) > 0 || (s.paginatedReadsTokens || 0) > 0
             ? ` | Paginated: ${s.paginatedReadsCount} (~${ctx.fmt(s.paginatedReadsTokens)})`
             : "";
-        const tip = `${s.conversationId} | ${s.title} | Workspace: ${s.workspaceLabel} | Profile: ${s.profile} | Model: ${s.primaryModel || "—"} | Turns: ${s.turns} | Context: ${ctx.fmt(s.currentContextTokens)} | Unique: ${s.uniqueReadsCount} (~${ctx.fmt(s.uniqueReadsTokens)})${pagNote} | Dup: ${s.duplicateReadsCount} (~${ctx.fmt(s.duplicateReadsTokens)})${topDupNote} | Click to open in Turns & AUC`;
+        const tip = `${s.conversationId} | ${label} | Workspace: ${s.workspaceLabel} | Profile: ${s.profile} | Model: ${s.primaryModel || "—"} | Turns: ${s.turns} | Context: ${ctx.fmt(s.currentContextTokens)} | Unique: ${s.uniqueReadsCount} (~${ctx.fmt(s.uniqueReadsTokens)})${pagNote} | Dup: ${s.duplicateReadsCount} (~${ctx.fmt(s.duplicateReadsTokens)})${topDupNote} | Click to open in Turns & AUC`;
         const cellTip = `Unique: ${s.uniqueReadsCount} (~${ctx.fmt(s.uniqueReadsTokens)})${pagNote} | Dup: ${s.duplicateReadsCount} (~${ctx.fmt(s.duplicateReadsTokens)})`;
         return `<tr class="active-row" data-mine-session-id="${ctx.esc(s.conversationId)}" title="${ctx.esc(tip)}">
-          <td>${ctx.esc(prefix + label)}</td>
+          <td class="mine-sess-cell">${ctx.esc(prefix + label)}</td>
           <td class="mono muted nowrap" title="${ctx.esc(s.primaryModel || "—")}">${ctx.esc(abbreviateModel(s.primaryModel))}</td>
           <td class="r nowrap">${ctx.fmt(s.turns)}</td>
           <td class="r nowrap">${ctx.fmtK(s.currentContextTokens)}</td>

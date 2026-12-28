@@ -1,5 +1,6 @@
 import type { AggregateReport, SessionAnalysis, RoutingBucketStats, RoutingComparisonReport } from "../core/analyzer.ts";
 import type { ContextBreakdown } from "../core/context-breakdown.ts";
+import { resolveSubagentDisplayLabel } from "../core/subagent-labels.ts";
 import type { TtlCurveReport, TtlCurveStratum } from "../core/ttl-curve.ts";
 
 const fmtNum = (n: number): string => n.toLocaleString("en-US");
@@ -150,9 +151,27 @@ function formatInspectModelHeader(s: SessionAnalysis): string {
   return s.primaryModel;
 }
 
-export function formatSessionInspectMd(s: SessionAnalysis, breakdown?: ContextBreakdown): string {
+export interface SessionInspectHeaderMeta {
+  taskTitle?: string | null;
+  agentName?: string | null;
+  subagentType?: string | null;
+}
+
+export function formatSessionInspectMd(
+  s: SessionAnalysis,
+  breakdown?: ContextBreakdown,
+  meta?: SessionInspectHeaderMeta,
+): string {
+  const headerTitle = resolveSubagentDisplayLabel({
+    conversationId: s.conversationId,
+    title: s.title,
+    taskTitle: meta?.taskTitle,
+    agentName: meta?.agentName,
+    subagentType: meta?.subagentType,
+    fallback: s.title || "(sem título)",
+  });
   const lines: string[] = [
-    `# Sessão \`${shortId(s.conversationId)}\` — ${s.title}`,
+    `# Sessão \`${shortId(s.conversationId)}\` — ${headerTitle}`,
     "",
     `| Métrica | Valor |`,
     `| :--- | ---: |`,

@@ -104,6 +104,7 @@ interface CachedSidecarSession {
   workspaceRoot: string | null;
   hintWorkspacesKey: string;
   subagentType: string | null;
+  taskTitle: string | null;
 }
 
 export class SidecarService {
@@ -202,6 +203,7 @@ export class SidecarService {
       workspaceRoot: null,
       hintWorkspacesKey,
       subagentType: null,
+      taskTitle: null,
     };
   }
 
@@ -253,7 +255,9 @@ export class SidecarService {
       const toolTargets = toolSteps.map((st) => st.target);
       const workspaceRoot = resolveWorkspaceRoot(hintWorkspaces, [], toolTargets);
 
-      const subagentType = genTurns.find((g) => g.subagentType)?.subagentType ?? null;
+      const subagentType =
+        genTurns.find((g) => g.subagentType)?.subagentType ?? raw.subagentMeta?.agentName ?? null;
+      const taskTitle = raw.subagentMeta?.taskTitle ?? null;
 
       if (genTurns.length === 0) {
         const empty: CachedSidecarSession = {
@@ -268,6 +272,7 @@ export class SidecarService {
           workspaceRoot,
           hintWorkspacesKey,
           subagentType,
+          taskTitle,
         };
         this.sessionCache.set(conversationId, empty);
         return empty;
@@ -292,6 +297,7 @@ export class SidecarService {
         workspaceRoot,
         hintWorkspacesKey,
         subagentType,
+        taskTitle,
       };
       this.sessionCache.set(conversationId, entry);
       return entry;
@@ -391,6 +397,7 @@ export class SidecarService {
     const rootSubagentCount = childCounts.get(rootConversationId) ?? 0;
     const agentName =
       chosenHint?.agentName || (parentConversationId ? loaded?.subagentType ?? null : null) || null;
+    const taskTitle = chosenHint?.taskTitle || loaded?.taskTitle || null;
     const rootSignature =
       rootConversationId === chosen.conversationId
         ? (loaded?.signature ?? knownSig?.signature ?? null)
@@ -425,6 +432,7 @@ export class SidecarService {
       primaryModel: analysis && analysis.turnCount > 0 ? analysis.primaryModel : null,
       parentConversationId,
       agentName,
+      taskTitle,
       rootConversationId,
       rootSubagentCount,
       rootSignature,

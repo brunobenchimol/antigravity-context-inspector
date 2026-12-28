@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { buildWorkspaceDescriptor } from "../core/mine-normalize.ts";
 import { minePatterns, type MineReport, type MineSessionInput } from "../core/mine.ts";
+import { resolveSubagentDisplayLabel } from "../core/subagent-labels.ts";
 import {
   listAllConversationsNode,
   loadChildSessionSummariesNode,
@@ -92,22 +93,13 @@ function normalizeWorkspace(raw?: string): string {
   return !trimmed || trimmed.toLowerCase() === "all" ? "" : trimmed;
 }
 
-function isRedundantSessionLabel(label: string, conversationId: string): boolean {
-  const norm = label.trim().toLowerCase();
-  if (!norm) return true;
-  const normId = conversationId.trim().toLowerCase();
-  return norm === normId || (normId.length > 0 && norm === normId.slice(0, 8));
-}
-
 export function formatMineSessionTitle(
   conversationId: string,
   title: string | null | undefined,
   agentLabel?: string | null,
+  taskTitle?: string | null,
 ): string {
-  const cleanTitle = (title ?? "").trim();
-  if (!isRedundantSessionLabel(cleanTitle, conversationId)) return cleanTitle;
-  const cleanAgent = (agentLabel ?? "").trim().replace(/^\[+|\]+$/g, "").trim();
-  return !isRedundantSessionLabel(cleanAgent, conversationId) ? `[${cleanAgent}]` : "";
+  return resolveSubagentDisplayLabel({ conversationId, title, taskTitle, agentName: agentLabel });
 }
 
 function toSessionSummary(conversationId: string, mtimeMs: number, hint: SummaryHint | null | undefined): SessionSummary {
@@ -123,6 +115,7 @@ function toSessionSummary(conversationId: string, mtimeMs: number, hint: Summary
     workspaceUris: hint.workspaces,
     parentConversationId: hint.parentConversationId ?? "",
     ...(hint.agentName ? { agentName: hint.agentName } : {}),
+    ...(hint.taskTitle ? { taskTitle: hint.taskTitle } : {}),
   };
 }
 
@@ -151,7 +144,7 @@ function collectWindowWorkspaces(summaries: readonly SessionSummary[]): string[]
 
 function decodeMineSessionInput(summary: SessionSummary, raw: LiveConversationRaw): MineSessionInput {
   const parsedTs = summary.lastModifiedTime ? Date.parse(summary.lastModifiedTime) : NaN;
-  const { analysis, toolSteps, breakdown, subagentType } = decodeSessionWithBreakdown(
+  const { analysis, toolSteps, breakdown, subagentType, taskTitle } = decodeSessionWithBreakdown(
     summary.conversationId, raw, Number.isFinite(parsedTs) ? parsedTs : raw.fileMtimeMs, summary.title,
   );
   return {
@@ -160,6 +153,7 @@ function decodeMineSessionInput(summary: SessionSummary, raw: LiveConversationRa
     endedAtMs: raw.stepWindowStats?.endedAtMs ?? null,
     stepErrorCount: raw.stepWindowStats?.stepErrorCount ?? 0,
     subagentType: subagentType ?? summary.agentName ?? null,
+    taskTitle: summary.taskTitle ?? taskTitle ?? null,
   };
 }
 
@@ -406,6 +400,7 @@ export class MineApiService {
       resolved.id,
       rootSummary.title,
       rootSummary.agentName || rootLoaded.input?.subagentType,
+      rootSummary.taskTitle || rootLoaded.input?.taskTitle,
     );
     return this.finalizeResponse(
       filterKey, walSignature,

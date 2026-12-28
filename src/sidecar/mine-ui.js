@@ -57,6 +57,20 @@
     return "";
   }
 
+  function resolveSessionTaskTitle() {
+    const sid = resolveSessionId();
+    if (data && data.scope === "current" && sameSessionId(data.sessionId, sid)) {
+      const scores = data.report && data.report.sessionScores;
+      const match = Array.isArray(scores) ? scores.find((s) => sameSessionId(s.conversationId, sid)) : null;
+      if (match && match.taskTitle) return match.taskTitle;
+    }
+    const ctxSid = resolveContextSessionId();
+    if (sid && sameSessionId(ctxSid, sid) && ctx && typeof ctx.getActiveSessionTaskTitle === "function") {
+      return ctx.getActiveSessionTaskTitle() || "";
+    }
+    return "";
+  }
+
   function syncWorkspaceOptions(workspaces) {
     const sel = byId("mineWsFilter");
     if (!sel) return;
@@ -104,12 +118,13 @@
         const sid = resolveSessionId();
         const title = resolveSessionTitle();
         const agentName = resolveSessionAgentName();
+        const taskTitle = resolveSessionTaskTitle();
         const render = window.MineRender;
         const cleanLabel = render && typeof render.cleanSessionLabel === "function"
-          ? render.cleanSessionLabel(sid, title, agentName)
+          ? render.cleanSessionLabel(sid, title, agentName, taskTitle)
           : title;
         const text = render && typeof render.formatCurrentSessionPill === "function"
-          ? render.formatCurrentSessionPill(sid, title, agentName)
+          ? render.formatCurrentSessionPill(sid, title, agentName, taskTitle)
           : sid ? `Session: ${sid.slice(0, 8)}${cleanLabel ? ` — ${cleanLabel}` : ""}` : "No active session";
         curLabel.textContent = text;
         curLabel.title = sid ? `${sid}${cleanLabel ? ` — ${cleanLabel}` : ""}` : text;

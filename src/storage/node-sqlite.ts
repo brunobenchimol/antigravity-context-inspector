@@ -13,6 +13,8 @@ import {
   detectSummaryColumns,
   loadParentLinksMap,
   parseSummaryWorkspaces,
+  readSubagentMetaFromDb,
+  resolveSummarySubagentMeta,
   toChildSessionSummary,
   type RawGenRow,
   type RawStepRow,
@@ -21,6 +23,7 @@ import {
   type SessionSummary,
   type SummaryHint,
 } from "./driver.ts";
+import type { SubagentMeta } from "../core/subagent-labels.ts";
 import { statDbSignature, type DbFileSignature } from "./wal-signature.ts";
 
 export {
@@ -137,6 +140,7 @@ export interface LiveConversationRaw {
   signature: string;
   lastGenBlob?: Uint8Array;
   stepWindowStats?: StepWindowStats;
+  subagentMeta?: SubagentMeta;
 }
 
 export interface LoadConversationLiveOptions {
@@ -201,6 +205,7 @@ export function loadConversationLiveNode(
       FROM steps
       ORDER BY idx ASC
     `);
+    const subagentMeta = readSubagentMetaFromDb(db);
     let lastGenBlob: Uint8Array | undefined;
     if (options?.includeLastGenBlob) {
       for (let i = genRows.length - 1; i >= 0; i--) {
@@ -218,6 +223,7 @@ export function loadConversationLiveNode(
       signature: sig.signature,
       stepWindowStats: computeStepWindowStatsSafe(stepRows),
       ...(lastGenBlob !== undefined ? { lastGenBlob } : {}),
+      ...(subagentMeta.agentName || subagentMeta.taskTitle ? { subagentMeta } : {}),
     };
   } catch {
     return null;
@@ -304,7 +310,8 @@ export function loadSummaryHintsNode(
         if (typeof r.id !== "string") continue;
         const parentConversationId =
           (typeof r.parentId === "string" ? r.parentId : "") || parentMap.get(r.id) || "";
-        const agentName = typeof r.agentName === "string" && r.agentName ? r.agentName : undefined;
+        const rawAgent = typeof r.agentName === "string" && r.agentName ? r.agentName : undefined;
+        const meta = resolveSummarySubagentMeta(r.rawSummary, rawAgent);
         const lastModifiedTime = typeof r.mtime === "string" && r.mtime ? r.mtime : undefined;
         const stepCount = typeof r.stepCount === "number" ? r.stepCount : undefined;
         map.set(r.id, {
@@ -312,7 +319,8 @@ export function loadSummaryHintsNode(
           title: typeof r.title === "string" ? r.title : "",
           workspaces: parseSummaryWorkspaces(r.ws),
           parentConversationId,
-          ...(agentName ? { agentName } : {}),
+          ...(meta.agentName ? { agentName: meta.agentName } : {}),
+          ...(meta.taskTitle ? { taskTitle: meta.taskTitle } : {}),
           ...(lastModifiedTime ? { lastModifiedTime } : {}),
           ...(stepCount !== undefined ? { stepCount } : {}),
         });

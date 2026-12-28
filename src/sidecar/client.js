@@ -119,6 +119,7 @@ const uiHelpers = {
   getActiveSessionId: () => (lastState && lastState.session ? lastState.session.conversationId : pinnedId || ""),
   getActiveSessionTitle: () => (lastState && lastState.session ? lastState.session.title || "" : ""),
   getActiveSessionAgentName: () => (lastState && lastState.agentName ? lastState.agentName : ""),
+  getActiveSessionTaskTitle: () => (lastState && lastState.taskTitle ? lastState.taskTitle : ""),
   onLoadingChange: () => { if (refreshController) refreshController.sync(); },
 };
 for (const ui of [breakdownUi, hygieneUi, subagentsUi, mineUi]) { if (ui) { ui.init(uiHelpers); ui.bind(); } }
@@ -369,7 +370,7 @@ function render() {
   const ratio = Math.min(1, lastState.currentContextTokens / (lastState.contextLimit || defaultLimit));
   const shortId = s.conversationId.slice(0, 8);
   const label = window.MineRender && typeof window.MineRender.cleanSessionLabel === "function"
-    ? window.MineRender.cleanSessionLabel(s.conversationId, s.title, lastState.agentName)
+    ? window.MineRender.cleanSessionLabel(s.conversationId, s.title, lastState.agentName, lastState.taskTitle)
     : (s.title && s.title !== shortId && s.title !== s.conversationId ? s.title : "");
   const fullTitle = label ? `${shortId} — ${label}` : shortId;
   el("sessionTitle").textContent = fullTitle;

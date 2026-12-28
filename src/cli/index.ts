@@ -83,7 +83,13 @@ function runSessionAnalysisWithBreakdown(
   conversationsDir: string,
   summary: SessionSummary,
   allowZeroTurns = false,
-): { analysis: SessionAnalysis; toolSteps: ToolStepRecord[]; breakdown: ContextBreakdown } | null {
+): {
+  analysis: SessionAnalysis;
+  toolSteps: ToolStepRecord[];
+  breakdown: ContextBreakdown;
+  subagentType: string | null;
+  taskTitle: string | null;
+} | null {
   const raw = loadConversationRaw(conversationsDir, summary.conversationId, { includeLastGenBlob: true });
   if (!raw || (raw.genRows.length === 0 && !allowZeroTurns)) return null;
 
@@ -97,7 +103,13 @@ function runSessionAnalysisWithBreakdown(
     genIdx: chosen?.idx ?? chosenTurn?.genIdx ?? null,
     contextLimitTokens: chosenTurn?.contextLimitTokens,
   });
-  return { analysis, toolSteps, breakdown };
+  const subagentType =
+    genTurns.find((g) => g.subagentType)?.subagentType ??
+    summary.agentName ??
+    raw.subagentMeta?.agentName ??
+    null;
+  const taskTitle = summary.taskTitle ?? raw.subagentMeta?.taskTitle ?? null;
+  return { analysis, toolSteps, breakdown, subagentType, taskTitle };
 }
 
 function resolveTargetSummary(sessions: SessionSummary[], query: string): SessionSummary {
@@ -284,6 +296,8 @@ async function main(): Promise<void> {
           analysis: parentInput.analysis,
           toolSteps: parentInput.toolSteps,
           breakdown: parentInput.contextBreakdown!,
+          subagentType: parentInput.subagentType ?? summary.agentName ?? null,
+          taskTitle: parentInput.taskTitle ?? summary.taskTitle ?? null,
         }
       : runSessionAnalysisWithBreakdown(paths.conversationsDir, summary, true);
     if (!result) {
@@ -333,7 +347,13 @@ async function main(): Promise<void> {
         ),
       );
     } else {
-      const sections = [formatSessionInspectMd(result.analysis, result.breakdown)];
+      const sections = [
+        formatSessionInspectMd(result.analysis, result.breakdown, {
+          taskTitle: result.taskTitle,
+          agentName: summary.agentName || result.subagentType,
+          subagentType: result.subagentType,
+        }),
+      ];
       if (sessionHygiene) sections.push(formatSessionHygieneMd(sessionHygiene));
       if (subagentTree) sections.push(formatSubagentTreeMd(subagentTree));
       if (inlineScripts) sections.push(formatInspectInlineScriptsMd(inlineScripts));

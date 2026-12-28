@@ -309,11 +309,13 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
     const readSummary = extractReadBreakdownSummary(breakdown);
     const topDup = readSummary.topDuplicateFiles[0];
     const agentTag = item.subagentType ?? summary.agentName;
+    const taskTitle = item.taskTitle ?? summary.taskTitle;
     sessionScores.push({
       conversationId: summary.conversationId,
       title: summary.title,
       ...(summary.parentConversationId ? { parentConversationId: summary.parentConversationId } : {}),
       ...(agentTag ? { agentName: agentTag } : {}),
+      ...(taskTitle ? { taskTitle } : {}),
       workspaceKey: desc.key,
       workspaceLabel: wsLabel,
       profile: classified.profile,
@@ -447,11 +449,13 @@ export function minePatterns(inputs: MineSessionInput[], options: MineOptions = 
       elapsedMs: options.elapsedMs ?? 0,
       filteredSessions: valid.map((v) => {
         const agentName = v.subagentType ?? v.summary.agentName;
+        const taskTitle = v.taskTitle ?? v.summary.taskTitle;
         return {
           conversationId: v.summary.conversationId,
           title: v.summary.title,
           ...(v.summary.parentConversationId ? { parentConversationId: v.summary.parentConversationId } : {}),
           ...(agentName ? { agentName } : {}),
+          ...(taskTitle ? { taskTitle } : {}),
         };
       }),
     },

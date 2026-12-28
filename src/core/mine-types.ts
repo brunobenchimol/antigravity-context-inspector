@@ -15,6 +15,7 @@ export interface MineSessionInput {
   endedAtMs?: number | null;
   stepErrorCount?: number;
   subagentType?: string | null;
+  taskTitle?: string | null;
 }
 
 export interface MineOptions {
@@ -41,6 +42,7 @@ export interface MineFilteredSessionRef {
   title: string;
   parentConversationId?: string;
   agentName?: string;
+  taskTitle?: string;
 }
 
 export interface MineHeaderSummary {
@@ -124,6 +126,7 @@ export interface SessionScoreRow {
   title: string;
   parentConversationId?: string;
   agentName?: string;
+  taskTitle?: string;
   workspaceKey: string;
   workspaceLabel: string;
   profile: PrimaryProfile;

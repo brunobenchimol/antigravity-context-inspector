@@ -1,3 +1,9 @@
+import {
+  extractSubagentMetaFromMetadataBlob,
+  extractSubagentMetaFromRawSummary,
+  type SubagentMeta,
+} from "../core/subagent-labels.ts";
+
 export interface ReadOnlyDb {
   all<T extends object>(sql: string, params?: unknown[]): T[];
   get<T extends object>(sql: string, params?: unknown[]): T | null;
@@ -12,6 +18,7 @@ export interface SessionSummary {
   workspaceUris: string[];
   parentConversationId: string;
   agentName?: string;
+  taskTitle?: string;
 }
 
 export interface RawGenRow {
@@ -54,6 +61,7 @@ export interface SummaryHint {
   workspaces: string[];
   parentConversationId?: string;
   agentName?: string;
+  taskTitle?: string;
   lastModifiedTime?: string;
   stepCount?: number;
 }
@@ -66,6 +74,7 @@ export interface SummaryColumnMap {
   agentCol?: string;
   mtimeCol?: string;
   stepCountCol?: string;
+  rawSummaryCol?: string;
 }
 
 export interface RawSummaryRow {
@@ -76,6 +85,7 @@ export interface RawSummaryRow {
   agentName?: unknown;
   mtime?: unknown;
   stepCount?: unknown;
+  rawSummary?: unknown;
 }
 
 export function parseSummaryWorkspaces(ws: unknown): string[] {
@@ -120,6 +130,7 @@ export function detectSummaryColumns(db: ReadOnlyDb, tableName: string): Summary
     agentCol: cols.find((c) => c === "agent_name"),
     mtimeCol: cols.find((c) => c === "last_modified_time"),
     stepCountCol: cols.find((c) => c === "step_count"),
+    rawSummaryCol: cols.find((c) => c === "raw_summary"),
   };
 }
 
@@ -130,12 +141,42 @@ export function buildSummarySelectExpr(c: SummaryColumnMap): string {
   if (c.agentCol) parts.push(`"${c.agentCol}" AS agentName`);
   if (c.mtimeCol) parts.push(`"${c.mtimeCol}" AS mtime`);
   if (c.stepCountCol) parts.push(`"${c.stepCountCol}" AS stepCount`);
+  if (c.rawSummaryCol) parts.push(`"${c.rawSummaryCol}" AS rawSummary`);
   return parts.join(", ");
+}
+
+export function resolveSummarySubagentMeta(
+  rawSummary: unknown,
+  existingAgentName?: string,
+): SubagentMeta {
+  const extracted = extractSubagentMetaFromRawSummary(rawSummary);
+  const agentName = existingAgentName || extracted.agentName;
+  const taskTitle = extracted.taskTitle;
+  return {
+    ...(agentName ? { agentName } : {}),
+    ...(taskTitle ? { taskTitle } : {}),
+  };
+}
+
+/**
+ * Lê `{ agentName, taskTitle }` diretamente da tabela `trajectory_metadata_blob`
+ * dentro do `.db` da conversa (best-effort para compatibilidade com fixtures).
+ */
+export function readSubagentMetaFromDb(db: ReadOnlyDb): SubagentMeta {
+  try {
+    const row = db.get<{ data: unknown }>(
+      "SELECT data FROM trajectory_metadata_blob LIMIT 1",
+    );
+    return row ? extractSubagentMetaFromMetadataBlob(row.data) : {};
+  } catch {
+    return {};
+  }
 }
 
 export function toChildSessionSummary(r: RawSummaryRow, fallbackParentId: string): SessionSummary | null {
   if (typeof r.id !== "string") return null;
-  const agentName = typeof r.agentName === "string" && r.agentName ? r.agentName : undefined;
+  const rawAgent = typeof r.agentName === "string" && r.agentName ? r.agentName : undefined;
+  const meta = resolveSummarySubagentMeta(r.rawSummary, rawAgent);
   return {
     conversationId: r.id,
     title: typeof r.title === "string" && r.title ? r.title : "(sem título)",
@@ -143,6 +184,7 @@ export function toChildSessionSummary(r: RawSummaryRow, fallbackParentId: string
     lastModifiedTime: typeof r.mtime === "string" ? r.mtime : "",
     workspaceUris: parseSummaryWorkspaces(r.ws),
     parentConversationId: typeof r.parentId === "string" && r.parentId ? r.parentId : fallbackParentId,
-    ...(agentName ? { agentName } : {}),
+    ...(meta.agentName ? { agentName: meta.agentName } : {}),
+    ...(meta.taskTitle ? { taskTitle: meta.taskTitle } : {}),
   };
 }

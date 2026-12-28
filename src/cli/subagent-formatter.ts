@@ -1,3 +1,4 @@
+import { truncatePreservingSuffix, truncateSubagentLabel } from "../core/subagent-labels.ts";
 import type { SubagentTreeNode, SubagentTreeReport } from "../core/subagent-tree.ts";
 
 const fmtNum = (n: number): string => n.toLocaleString("en-US");
@@ -45,8 +46,14 @@ function formatNodeModelCell(n: SubagentTreeNode): string {
   return escMd(n.primaryModel);
 }
 
+const MAX_TREE_TITLE_LEN = 72;
+
 function formatNodeTitleCell(n: SubagentTreeNode): string {
-  const base = escMd(n.title.slice(0, 32));
+  const formatted =
+    n.role === "subagent" && (n.taskTitle || n.agentName)
+      ? truncateSubagentLabel(n.taskTitle ?? n.title, n.agentName, MAX_TREE_TITLE_LEN, n.id)
+      : truncatePreservingSuffix(n.title, MAX_TREE_TITLE_LEN);
+  const base = escMd(formatted);
   return n.statusNote && n.turns === 0 ? `${base} *(${n.statusNote})*` : base;
 }
 

@@ -87,6 +87,7 @@ export interface SidecarStateResponse {
   primaryModel: string | null;
   parentConversationId: string | null;
   agentName: string | null;
+  taskTitle: string | null;
   rootConversationId: string;
   rootSubagentCount: number;
   rootSignature: string | null;
@@ -370,6 +371,7 @@ export function buildEmptyStateResponse(
     primaryModel: null,
     parentConversationId: null,
     agentName: null,
+    taskTitle: null,
     rootConversationId: "",
     rootSubagentCount: 0,
     rootSignature: null,
@@ -426,7 +428,7 @@ export function resolveStateCandidates(
     }));
     const chosen: SessionCandidate = {
       conversationId: resolvedTargetId,
-      title: targetHint?.title || targetHint?.agentName || resolvedTargetId.slice(0, 8),
+      title: targetHint?.title || targetHint?.taskTitle || targetHint?.agentName || resolvedTargetId.slice(0, 8),
       mtimeMs: nowMs,
       workspaces: targetHint?.workspaces ?? [],
       subagentCount: 0,

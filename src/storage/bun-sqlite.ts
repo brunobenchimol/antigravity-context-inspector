@@ -8,7 +8,10 @@ import {
   type ReadOnlyDb,
   type SessionSummary,
   parseWorkspaceUris,
+  readSubagentMetaFromDb,
+  resolveSummarySubagentMeta,
 } from "./driver.ts";
+import type { SubagentMeta } from "../core/subagent-labels.ts";
 import { statDbSignature, type DbFileSignature } from "./wal-signature.ts";
 
 export { statDbSignature, type DbFileSignature };
@@ -89,9 +92,15 @@ export function loadSessionSummaries(summariesDbPath: string): {
   const db = openBunReadOnlyDb(summariesDbPath);
   try {
     const hasAgentName = tableHasColumn(db, "conversation_summaries", "agent_name");
-    const selectCols = hasAgentName
-      ? "conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id, agent_name"
-      : "conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id";
+    const hasRawSummary = tableHasColumn(db, "conversation_summaries", "raw_summary");
+    const extraCols = [
+      hasAgentName ? "agent_name" : "",
+      hasRawSummary ? "raw_summary" : "",
+    ].filter(Boolean);
+    const selectCols = [
+      "conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id",
+      ...extraCols,
+    ].join(", ");
 
     const rows = db.all<{
       conversation_id: string;
@@ -101,6 +110,7 @@ export function loadSessionSummaries(summariesDbPath: string): {
       workspace_uris: string;
       parent_conversation_id: string;
       agent_name?: string;
+      raw_summary?: Uint8Array | null;
     }>(`
       SELECT ${selectCols}
       FROM conversation_summaries
@@ -123,15 +133,19 @@ export function loadSessionSummaries(summariesDbPath: string): {
       // Tabela opcional em versões mais antigas
     }
 
-    const sessions: SessionSummary[] = rows.map((r) => ({
-      conversationId: r.conversation_id,
-      title: r.title || "(sem título)",
-      stepCount: r.step_count,
-      lastModifiedTime: r.last_modified_time,
-      workspaceUris: parseWorkspaceUris(r.workspace_uris),
-      parentConversationId: r.parent_conversation_id || parentMap.get(r.conversation_id) || "",
-      ...(r.agent_name ? { agentName: r.agent_name } : {}),
-    }));
+    const sessions: SessionSummary[] = rows.map((r) => {
+      const meta = resolveSummarySubagentMeta(r.raw_summary, r.agent_name || undefined);
+      return {
+        conversationId: r.conversation_id,
+        title: r.title || "(sem título)",
+        stepCount: r.step_count,
+        lastModifiedTime: r.last_modified_time,
+        workspaceUris: parseWorkspaceUris(r.workspace_uris),
+        parentConversationId: r.parent_conversation_id || parentMap.get(r.conversation_id) || "",
+        ...(meta.agentName ? { agentName: meta.agentName } : {}),
+        ...(meta.taskTitle ? { taskTitle: meta.taskTitle } : {}),
+      };
+    });
 
     return { sessions, childrenByParent };
   } finally {
@@ -153,9 +167,15 @@ export function loadChildSessionSummaries(
   const db = openBunReadOnlyDb(summariesDbPath);
   try {
     const hasAgentName = tableHasColumn(db, "conversation_summaries", "agent_name");
-    const selectCols = hasAgentName
-      ? "conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id, agent_name"
-      : "conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id";
+    const hasRawSummary = tableHasColumn(db, "conversation_summaries", "raw_summary");
+    const extraCols = [
+      hasAgentName ? "agent_name" : "",
+      hasRawSummary ? "raw_summary" : "",
+    ].filter(Boolean);
+    const selectCols = [
+      "conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id",
+      ...extraCols,
+    ].join(", ");
 
     // Resolve prefixo se necessário
     const parentRow = db.get<{ conversation_id: string }>(
@@ -172,6 +192,7 @@ export function loadChildSessionSummaries(
       workspace_uris: string;
       parent_conversation_id: string;
       agent_name?: string;
+      raw_summary?: Uint8Array | null;
     }>(
       `SELECT ${selectCols}
        FROM conversation_summaries
@@ -183,6 +204,7 @@ export function loadChildSessionSummaries(
     const byId = new Map<string, SessionSummary>();
     const pushRow = (r: (typeof directRows)[number], fallbackParent: string) => {
       if (byId.has(r.conversation_id)) return;
+      const meta = resolveSummarySubagentMeta(r.raw_summary, r.agent_name || undefined);
       byId.set(r.conversation_id, {
         conversationId: r.conversation_id,
         title: r.title || "(sem título)",
@@ -190,7 +212,8 @@ export function loadChildSessionSummaries(
         lastModifiedTime: r.last_modified_time,
         workspaceUris: parseWorkspaceUris(r.workspace_uris),
         parentConversationId: r.parent_conversation_id || fallbackParent,
-        ...(r.agent_name ? { agentName: r.agent_name } : {}),
+        ...(meta.agentName ? { agentName: meta.agentName } : {}),
+        ...(meta.taskTitle ? { taskTitle: meta.taskTitle } : {}),
       });
     };
 
@@ -232,6 +255,7 @@ export function loadConversationRaw(
   stepRows: RawStepRow[];
   fileMtimeMs: number;
   lastGenBlob?: Uint8Array;
+  subagentMeta?: SubagentMeta;
 } | null {
   const dbPath = join(conversationsDir, `${conversationId}.db`);
   const sig = statDbSignature(dbPath);
@@ -249,6 +273,7 @@ export function loadConversationRaw(
       FROM steps
       ORDER BY idx ASC
     `);
+    const subagentMeta = readSubagentMetaFromDb(db);
     let lastGenBlob: Uint8Array | undefined;
     if (options?.includeLastGenBlob) {
       for (let i = genRows.length - 1; i >= 0; i--) {
@@ -264,6 +289,7 @@ export function loadConversationRaw(
       stepRows,
       fileMtimeMs: sig.fileMtimeMs,
       ...(lastGenBlob !== undefined ? { lastGenBlob } : {}),
+      ...(subagentMeta.agentName || subagentMeta.taskTitle ? { subagentMeta } : {}),
     };
   } finally {
     db.close();

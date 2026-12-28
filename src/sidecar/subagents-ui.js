@@ -88,7 +88,16 @@
   function renderNodeRow(n) {
     const isSel = activeId && n.id === activeId;
     const isParent = n.role === "parent";
-    const agentLabel = n.agentName ? `[${n.agentName}]` : n.title;
+    const roleTag = n.agentName ? String(n.agentName).trim().replace(/^\[+|\]+$/g, "") : "";
+    const rawTask = n.taskTitle ? String(n.taskTitle).trim() : "";
+    const hasDistinctTask = Boolean(rawTask && (!roleTag || rawTask.toLowerCase() !== roleTag.toLowerCase()));
+    const agentLabel = hasDistinctTask && roleTag
+      ? `${rawTask} [${roleTag}]`
+      : hasDistinctTask
+        ? rawTask
+        : roleTag
+          ? `[${roleTag}]`
+          : n.title;
     const abbrModel = abbreviateModel(n.primaryModel);
     const fullModelTip = n.primaryModel
       ? n.models && n.models.length > 1
@@ -101,9 +110,12 @@
     const rowTip = `${n.id} | ${isParent ? "Parent" : agentLabel} | Model: ${n.primaryModel || "—"} | Turns: ${n.turns} | Peak: ${ctx.fmt(n.peakContextTokens)} | Fresh: ${ctx.fmt(n.totalFreshInput)} | Cache: ${ctx.fmt(n.totalCacheRead)} | Output: ${ctx.fmt(nOut)} (Thinking: ${ctx.fmt(nThk)} | Reply: ${ctx.fmt(nRep)}) | Duration: ${formatDuration(n.durationMs)}${n.statusNote ? ` | ${n.statusNote}` : ""}`;
     const errTip = n.statusNote || `${n.errorCount} error(s)`;
 
+    const childLabelHtml = hasDistinctTask
+      ? `<span class="sub-node-task">${ctx.esc(rawTask)}</span>${roleTag ? `<span class="sub-role-muted mono">[${ctx.esc(roleTag)}]</span>` : ""}`
+      : `<span class="sub-node-task">${ctx.esc(agentLabel)}</span>`;
     const leftHtml = isParent
       ? `<span class="mono">${ctx.esc(n.shortId)}</span><span class="sub-tag sub-tag-parent">Parent</span><span class="muted title-trunc">${ctx.esc(n.title)}</span>`
-      : `<span class="mono">↳ ${ctx.esc(n.shortId)}</span><span class="title-trunc">${ctx.esc(agentLabel)}</span>`;
+      : `<span class="mono nowrap">↳ ${ctx.esc(n.shortId)}</span>${childLabelHtml}`;
 
     const tags = [];
     if (n.errorCount > 0 || n.turns === 0) {
@@ -310,6 +322,7 @@
     const nextRootSig = (state && state.rootSignature) || "";
     const parentId = (state && state.parentConversationId) || null;
     const agentName = (state && state.agentName) || null;
+    const taskTitle = (state && state.taskTitle) || null;
     const focusedId =
       (state && state.session && state.session.conversationId) ||
       (parentId ? activeId : nextRootId);
@@ -355,9 +368,15 @@
       focusWrap.classList.toggle("hidden", !isChild);
       if (isChild) {
         const shortFocus = (activeId || "").slice(0, 8);
-        const badgeText = `↳ ${shortFocus}${agentName ? ` [${agentName}]` : ""}`;
+        const roleClean = agentName ? String(agentName).trim().replace(/^\[+|\]+$/g, "") : "";
+        const taskClean = taskTitle ? String(taskTitle).trim() : "";
+        const hasTask = Boolean(taskClean && (!roleClean || taskClean.toLowerCase() !== roleClean.toLowerCase()));
+        const badgeText = hasTask
+          ? `↳ ${shortFocus} ${taskClean}`
+          : `↳ ${shortFocus}${roleClean ? ` [${roleClean}]` : ""}`;
+        const fullMeta = hasTask && roleClean ? `${taskClean} [${roleClean}]` : hasTask ? taskClean : roleClean;
         focusBadge.textContent = badgeText;
-        focusBadge.title = `Focused subagent ${activeId || ""}${agentName ? ` (${agentName})` : ""}`;
+        focusBadge.title = `Focused subagent ${activeId || ""}${fullMeta ? ` — ${fullMeta}` : ""}`;
       }
     }
   }

@@ -123,7 +123,7 @@
     .sub-details[open] > .sub-summary-row .bd-chev { transform: rotate(90deg); }
     .sub-details[open] > .sub-summary-row .bd-summary { background: color-mix(in srgb, var(--ci-accent) 12%, transparent); border-color: color-mix(in srgb, var(--ci-accent) 42%, transparent); }
     .sub-focus { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
-    .sub-badge { text-transform: none; letter-spacing: 0; font-weight: 600; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sub-badge { text-transform: none; letter-spacing: 0; font-weight: 600; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sub-panel { margin-top: 6px; background: var(--ci-panel); border: 1px solid var(--ci-border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 11px; }
     .sub-rollup { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--ci-border); }
     .sub-rollup-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
@@ -135,7 +135,9 @@
     .sub-node { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 4px 6px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
     .sub-node:hover { background: var(--ci-hover); }
     .sub-node.selected { background: var(--ci-selected); border-color: color-mix(in srgb, var(--ci-accent) 42%, transparent); }
-    .sub-node-left { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1 1 130px; }
+    .sub-node-left { display: flex; align-items: baseline; gap: 5px; min-width: 0; flex: 1 1 200px; flex-wrap: wrap; }
+    .sub-node-task { color: var(--ci-fg); font-weight: 500; overflow-wrap: anywhere; }
+    .sub-role-muted { color: var(--ci-muted); font-size: 10px; font-weight: 500; white-space: nowrap; }
     .sub-node-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 11px; }
     .sub-tag { font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px; letter-spacing: 0.02em; }
     .sub-tag-parent { background: color-mix(in srgb, var(--ci-accent) 16%, transparent); color: var(--ci-accent); }
@@ -157,6 +159,7 @@
     .mine-inline-panel { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ci-border); }
     .mine-link-btn { padding: 1px 7px; font-size: 10.5px; border-color: color-mix(in srgb, var(--ci-accent) 42%, transparent); color: color-mix(in srgb, var(--ci-accent) 82%, var(--ci-fg) 18%); background: color-mix(in srgb, var(--ci-accent) 10%, transparent); }
     .mine-link-btn:hover { background: color-mix(in srgb, var(--ci-accent) 18%, transparent); }
+    .mine-sess-cell { white-space: normal; line-height: 1.25; overflow-wrap: anywhere; }
     .hidden { display: none; }
   </style>
 </head>

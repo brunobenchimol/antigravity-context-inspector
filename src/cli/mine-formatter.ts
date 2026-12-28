@@ -1,4 +1,9 @@
 import type { MineReport } from "../core/mine.ts";
+import {
+  resolveSubagentDisplayLabel,
+  truncatePreservingSuffix,
+  truncateSubagentLabel,
+} from "../core/subagent-labels.ts";
 import { formatMineInlineScriptsMd } from "./inline-scripts-formatter.ts";
 import { formatSubagentTreesMd } from "./subagent-formatter.ts";
 
@@ -37,12 +42,32 @@ Opções:
   -h, --help                 Exibe esta ajuda sem varrer a base`;
 }
 
-function formatSessionTitleLabel(title: string, agentName?: string): string {
-  const trimmed = title.trim();
-  if (trimmed && trimmed !== "(sem título)" && trimmed !== "(direto do .db)") {
-    return trimmed;
+const MAX_MINE_SESSION_LABEL_LEN = 72;
+
+function formatSessionTitleLabel(
+  conversationId: string,
+  title: string,
+  agentName?: string,
+  taskTitle?: string,
+  isSubagent?: boolean,
+): string {
+  if (isSubagent || taskTitle || agentName) {
+    const truncated = truncateSubagentLabel(
+      taskTitle || title,
+      agentName,
+      MAX_MINE_SESSION_LABEL_LEN,
+      conversationId,
+    );
+    if (truncated) return truncated;
   }
-  return agentName ? `[${agentName}]` : trimmed || "(sem título)";
+  const resolved = resolveSubagentDisplayLabel({
+    conversationId,
+    title,
+    taskTitle,
+    agentName,
+    fallback: title.trim() || "(sem título)",
+  });
+  return truncatePreservingSuffix(resolved, MAX_MINE_SESSION_LABEL_LEN);
 }
 
 function formatFilteredSessionsCell(r: MineReport): string {
@@ -52,8 +77,14 @@ function formatFilteredSessionsCell(r: MineReport): string {
     return list
       .map((s) => {
         const prefix = s.parentConversationId ? "↳ " : "";
-        const label = formatSessionTitleLabel(s.title, s.agentName);
-        return `${prefix}\`${shortId(s.conversationId)}\` (${escMd(label.slice(0, 40))})`;
+        const label = formatSessionTitleLabel(
+          s.conversationId,
+          s.title,
+          s.agentName,
+          s.taskTitle,
+          Boolean(s.parentConversationId),
+        );
+        return `${prefix}\`${shortId(s.conversationId)}\` (${escMd(label)})`;
       })
       .join("; ");
   }
@@ -234,8 +265,14 @@ export function formatMineReportMd(r: MineReport): string {
   } else {
     for (const s of shownScores) {
       const subPrefix = s.parentConversationId ? "↳ " : "";
-      const displayTitle = formatSessionTitleLabel(s.title, s.agentName);
-      const sessLabel = `${subPrefix}\`${shortId(s.conversationId)}\` ${escMd(displayTitle.slice(0, 28))}`;
+      const displayTitle = formatSessionTitleLabel(
+        s.conversationId,
+        s.title,
+        s.agentName,
+        s.taskTitle,
+        Boolean(s.parentConversationId),
+      );
+      const sessLabel = `${subPrefix}\`${shortId(s.conversationId)}\` ${escMd(displayTitle)}`;
       const modelCol =
         s.turns === 0 || !s.primaryModel
           ? "— (0 turns)"

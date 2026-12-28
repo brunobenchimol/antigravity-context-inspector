@@ -3,6 +3,11 @@ import type { SessionAnalysis } from "./analyzer.ts";
 import type { ContextBreakdown } from "./context-breakdown.ts";
 import { WRITE_TOOL_NAMES } from "./mine-normalize.ts";
 import type { ToolStepRecord } from "./steps.ts";
+import {
+  normalizeRoleTag,
+  normalizeTaskTitle,
+  resolveSubagentDisplayLabel,
+} from "./subagent-labels.ts";
 
 export interface SubagentTreeNodeInput {
   summary: SessionSummary;
@@ -13,12 +18,14 @@ export interface SubagentTreeNodeInput {
   endedAtMs?: number | null;
   stepErrorCount?: number;
   subagentType?: string | null;
+  taskTitle?: string | null;
 }
 
 export interface SubagentTreeNode {
   id: string;
   shortId: string;
   title: string;
+  taskTitle: string | null;
   role: "parent" | "subagent";
   agentName: string | null;
   primaryModel: string | null;
@@ -78,14 +85,39 @@ function isToolError(s: ToolStepRecord): boolean {
   return s.isError ?? (s.hasError || s.status === 4 || s.status === 7);
 }
 
-function resolveDisplayTitle(input: SubagentTreeNodeInput): string {
-  const rawTitle = input.summary.title.trim();
-  if (rawTitle && rawTitle !== "(sem título)" && rawTitle !== "(direto do .db)") {
-    return rawTitle;
+function resolveDisplayMeta(
+  input: SubagentTreeNodeInput,
+  role: "parent" | "subagent",
+): { title: string; taskTitle: string | null; agentName: string | null } {
+  const agentName =
+    normalizeRoleTag(input.summary.agentName || input.subagentType) || null;
+  const rawTask = normalizeTaskTitle(
+    input.taskTitle ?? input.summary.taskTitle,
+    agentName,
+    input.summary.conversationId,
+  );
+  if (role === "subagent") {
+    const label = resolveSubagentDisplayLabel({
+      conversationId: input.summary.conversationId,
+      title: input.summary.title,
+      taskTitle: rawTask || null,
+      agentName,
+      fallback: input.summary.title.trim() || "(sem título)",
+    });
+    return { title: label, taskTitle: rawTask || null, agentName };
   }
-  const tag = input.subagentType?.trim() || input.summary.agentName?.trim();
-  if (tag) return `[${tag}]`;
-  return rawTitle || "(sem título)";
+  const rawTitle = input.summary.title.trim();
+  const title =
+    rawTitle && rawTitle !== "(sem título)" && rawTitle !== "(direto do .db)"
+      ? rawTitle
+      : resolveSubagentDisplayLabel({
+          conversationId: input.summary.conversationId,
+          title: rawTitle,
+          taskTitle: rawTask || null,
+          agentName,
+          fallback: rawTitle || "(sem título)",
+        });
+  return { title, taskTitle: rawTask || null, agentName };
 }
 
 function resolveWindow(input: SubagentTreeNodeInput): {
@@ -151,12 +183,15 @@ function buildNode(input: SubagentTreeNodeInput, role: "parent" | "subagent"): S
   const currentContextTokens =
     analysis.turnCount > 0 ? (contextBreakdown?.currentContextTokens ?? lastTurnTokens) : 0;
 
+  const displayMeta = resolveDisplayMeta(input, role);
+
   return {
     id: summary.conversationId,
     shortId: summary.conversationId.slice(0, 8),
-    title: resolveDisplayTitle(input),
+    title: displayMeta.title,
+    taskTitle: displayMeta.taskTitle,
     role,
-    agentName: summary.agentName?.trim() || input.subagentType?.trim() || null,
+    agentName: displayMeta.agentName,
     primaryModel: analysis.turnCount > 0 ? analysis.primaryModel : null,
     models: analysis.turnCount > 0 ? [...analysis.models] : [],
     turns: analysis.turnCount,

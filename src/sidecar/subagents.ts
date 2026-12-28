@@ -107,6 +107,7 @@ function toParentSummary(conversationId: string, hint: SummaryHint | null): Sess
     workspaceUris: hint.workspaces,
     parentConversationId: hint.parentConversationId ?? "",
     ...(hint.agentName ? { agentName: hint.agentName } : {}),
+    ...(hint.taskTitle ? { taskTitle: hint.taskTitle } : {}),
   };
 }
 
@@ -156,7 +157,11 @@ function decodeSubagentTreeNodeInput(
 
   const windowStats = raw.stepWindowStats ?? extractStepWindowStats(stepEnvelopes);
   const subagentType =
-    genTurns.find((g) => g.subagentType)?.subagentType ?? summary.agentName ?? null;
+    genTurns.find((g) => g.subagentType)?.subagentType ??
+    summary.agentName ??
+    raw.subagentMeta?.agentName ??
+    null;
+  const taskTitle = summary.taskTitle ?? raw.subagentMeta?.taskTitle ?? null;
 
   return {
     summary,
@@ -167,6 +172,7 @@ function decodeSubagentTreeNodeInput(
     endedAtMs: windowStats.endedAtMs,
     stepErrorCount: windowStats.stepErrorCount,
     subagentType,
+    taskTitle,
   };
 }
 

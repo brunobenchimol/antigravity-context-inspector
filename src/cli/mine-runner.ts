@@ -86,10 +86,19 @@ export function loadMineSessionInput(
   });
 
   const windowStats = extractStepWindowStats(stepEnvelopes);
-  const subagentType = genTurns.find((g) => g.subagentType)?.subagentType ?? summary.agentName ?? null;
+  const subagentType =
+    genTurns.find((g) => g.subagentType)?.subagentType ??
+    summary.agentName ??
+    raw.subagentMeta?.agentName ??
+    null;
+  const taskTitle = summary.taskTitle ?? raw.subagentMeta?.taskTitle ?? null;
 
   return {
-    summary,
+    summary: {
+      ...summary,
+      ...(subagentType && !summary.agentName ? { agentName: subagentType } : {}),
+      ...(taskTitle && !summary.taskTitle ? { taskTitle } : {}),
+    },
     analysis,
     toolSteps,
     contextBreakdown,
@@ -97,6 +106,7 @@ export function loadMineSessionInput(
     endedAtMs: windowStats.endedAtMs,
     stepErrorCount: windowStats.stepErrorCount,
     subagentType,
+    taskTitle,
   };
 }
 

@@ -393,7 +393,8 @@ describe("MineApiService (/api/mine)", () => {
     expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "4326f2e4-aaaa-bbbb", "[ingestor_extractor]")).toBe("[ingestor_extractor]");
     expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "4326f2e4", "")).toBe("");
     expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "4326f2e4-aaaa-bbbb", "4326f2e4")).toBe("");
-    expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "Real Title", "ingestor_extractor")).toBe("Real Title");
+    expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "Real Title", "ingestor_extractor")).toBe("Real Title [ingestor_extractor]");
+    expect(formatMineSessionTitle("4326f2e4-aaaa-bbbb", "Real Title", "")).toBe("Real Title");
 
     const root = makeTempDir();
     const convDir = join(root, "conversations");
