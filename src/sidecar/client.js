@@ -367,7 +367,11 @@ function render() {
   const z = zoneStyle(lastState.zone);
   const defaultLimit = Number(window.__DEFAULT_CONTEXT_LIMIT__) || 1_000_000;
   const ratio = Math.min(1, lastState.currentContextTokens / (lastState.contextLimit || defaultLimit));
-  const fullTitle = `${s.conversationId.slice(0, 8)} — ${s.title}`;
+  const shortId = s.conversationId.slice(0, 8);
+  const label = window.MineRender && typeof window.MineRender.cleanSessionLabel === "function"
+    ? window.MineRender.cleanSessionLabel(s.conversationId, s.title, lastState.agentName)
+    : (s.title && s.title !== shortId && s.title !== s.conversationId ? s.title : "");
+  const fullTitle = label ? `${shortId} — ${label}` : shortId;
   el("sessionTitle").textContent = fullTitle;
   el("sessionTitle").title = fullTitle;
   el("zoneBadge").className = `badge ${z.cls}`;
