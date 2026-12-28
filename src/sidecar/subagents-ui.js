@@ -115,7 +115,7 @@
       : `<span class="sub-node-task">${ctx.esc(agentLabel)}</span>`;
     const leftHtml = isParent
       ? `<span class="mono">${ctx.esc(n.shortId)}</span><span class="sub-tag sub-tag-parent">Parent</span><span class="muted title-trunc">${ctx.esc(n.title)}</span>`
-      : `<span class="mono nowrap">↳ ${ctx.esc(n.shortId)}</span>${childLabelHtml}`;
+      : `<span class="mono nowrap">↳ ${ctx.esc(n.shortId)} —</span>${childLabelHtml}`;
 
     const tags = [];
     if (n.errorCount > 0 || n.turns === 0) {
@@ -372,8 +372,10 @@
         const taskClean = taskTitle ? String(taskTitle).trim() : "";
         const hasTask = Boolean(taskClean && (!roleClean || taskClean.toLowerCase() !== roleClean.toLowerCase()));
         const badgeText = hasTask
-          ? `↳ ${shortFocus} ${taskClean}`
-          : `↳ ${shortFocus}${roleClean ? ` [${roleClean}]` : ""}`;
+          ? `↳ ${shortFocus} — ${taskClean}`
+          : roleClean
+            ? `↳ ${shortFocus} — [${roleClean}]`
+            : `↳ ${shortFocus}`;
         const fullMeta = hasTask && roleClean ? `${taskClean} [${roleClean}]` : hasTask ? taskClean : roleClean;
         focusBadge.textContent = badgeText;
         focusBadge.title = `Focused subagent ${activeId || ""}${fullMeta ? ` — ${fullMeta}` : ""}`;
