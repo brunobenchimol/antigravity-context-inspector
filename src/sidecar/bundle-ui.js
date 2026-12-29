@@ -1,5 +1,6 @@
 (function () {
   const STORAGE_KEY_DIR = "agy-ctx-export-dir";
+  const FALLBACK_PLACEHOLDER = "Enter folder path (or leave blank for default)";
 
   let ctx = null;
   let lastState = null;
@@ -71,24 +72,53 @@
     });
   }
 
+  function setDirPlaceholder(text) {
+    const input = byId("exportDirInput");
+    if (input) input.placeholder = text;
+  }
+
+  function applyPreloadedDefaultDir() {
+    const pre =
+      typeof window.__AGY_DEFAULT_EXPORT_DIR__ === "string"
+        ? window.__AGY_DEFAULT_EXPORT_DIR__.trim()
+        : "";
+    if (!pre) return false;
+    defaultDir = pre;
+    defaultDirSource =
+      typeof window.__AGY_DEFAULT_EXPORT_SOURCE__ === "string"
+        ? window.__AGY_DEFAULT_EXPORT_SOURCE__.trim()
+        : "";
+    defaultDirLoaded = true;
+    if (!outputDir) outputDir = defaultDir;
+    setDirPlaceholder(FALLBACK_PLACEHOLDER);
+    return true;
+  }
+
   async function ensureDefaultDir(forceApply) {
     if (defaultDirLoading) return;
     if (defaultDirLoaded && !forceApply) return;
     defaultDirLoading = true;
     try {
       const data = await callBundleApi({ action: "defaultDir" });
-      if (data && typeof data.defaultDir === "string") {
-        defaultDir = data.defaultDir;
-        defaultDirSource = data.source || "";
-        defaultDirLoaded = true;
-        if (forceApply || !outputDir) {
-          outputDir = defaultDir;
-          const input = byId("exportDirInput");
-          if (input) input.value = outputDir;
-        }
+      if (!data || typeof data.defaultDir !== "string" || !data.defaultDir.trim()) {
+        throw new Error(
+          (data && data.error) || "Could not resolve default export folder from sidecar API",
+        );
       }
-    } catch {
-      // Keep input editable if default resolution fails
+      defaultDir = data.defaultDir.trim();
+      defaultDirSource = data.source || "";
+      defaultDirLoaded = true;
+      setDirPlaceholder(FALLBACK_PLACEHOLDER);
+      if (forceApply || !outputDir) {
+        outputDir = defaultDir;
+        const input = byId("exportDirInput");
+        if (input) input.value = outputDir;
+      }
+      if (feedback && feedback.kind === "err") setFeedback("", "");
+    } catch (err) {
+      setDirPlaceholder(FALLBACK_PLACEHOLDER);
+      const msg = err && err.message ? err.message : "Could not resolve default export folder";
+      setFeedback("err", msg);
     } finally {
       defaultDirLoading = false;
       syncUi();
@@ -272,6 +302,7 @@
           writeStoredDir(data.targetDir || chosenDir);
         } else if (!chosenDir && data.targetDir) {
           outputDir = data.targetDir;
+          if (dirInput) dirInput.value = data.targetDir;
         }
         const summary =
           mode === "dir"
@@ -326,6 +357,7 @@
     init(helpers) {
       ctx = helpers;
       outputDir = readStoredDir();
+      applyPreloadedDefaultDir();
     },
     bind() {
       const btn = byId("exportBtn");

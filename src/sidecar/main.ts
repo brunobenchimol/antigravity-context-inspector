@@ -10,6 +10,7 @@ import {
   type BundleApiRequest,
   type SidecarBundleApiResponse,
 } from "./bundle-api.ts";
+import { resolveDefaultExportDir } from "./bundle-save.ts";
 import { SidecarService, type StateRequest } from "./cache.ts";
 import type { SessionHygieneRequest, SidecarSessionHygieneResponse } from "./hygiene.ts";
 import {
@@ -78,12 +79,23 @@ app.page("/", () => {
   const bundleUiJs = readFileSync(new URL("./bundle-ui.js", import.meta.url), "utf8");
   const clientJs = readFileSync(new URL("./client.js", import.meta.url), "utf8");
   const versionLabel = sidecarVersion ? `v${sidecarVersion} ·` : "";
+  let preloadedExportDir = "";
+  let preloadedExportSource = "";
+  try {
+    const def = resolveDefaultExportDir(bundleService.getProtectedDirs());
+    preloadedExportDir = def.dir;
+    preloadedExportSource = def.source;
+  } catch {
+    // UI falls back to action: "defaultDir" or blank (resolved on save)
+  }
+  const safeJson = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c");
   return html
     .replace("<!--__APP_VERSION__-->", () => versionLabel)
     .replace("<!--__DEFAULT_CONTEXT_LIMIT__-->", () => DEFAULT_CONTEXT_LIMIT.toLocaleString("en-US"))
     .replace(
       '<script src="/breakdown-ui.js"></script>',
-      () => `<script>\nwindow.__DEFAULT_CONTEXT_LIMIT__ = ${DEFAULT_CONTEXT_LIMIT};\n${breakdownJs}\n</script>`,
+      () =>
+        `<script>\nwindow.__DEFAULT_CONTEXT_LIMIT__ = ${DEFAULT_CONTEXT_LIMIT};\nwindow.__AGY_DEFAULT_EXPORT_DIR__ = ${safeJson(preloadedExportDir)};\nwindow.__AGY_DEFAULT_EXPORT_SOURCE__ = ${safeJson(preloadedExportSource)};\n${breakdownJs}\n</script>`,
     )
     .replace('<script src="/hygiene-ui.js"></script>', () => `<script>\n${hygieneJs}\n</script>`)
     .replace('<script src="/subagents-ui.js"></script>', () => `<script>\n${subagentsJs}\n</script>`)
