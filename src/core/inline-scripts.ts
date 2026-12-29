@@ -53,6 +53,7 @@ export interface ExtractInlineScriptEventsInput {
   analysis: SessionAnalysis;
   toolSteps: readonly ToolStepRecord[];
   workspaceUris?: readonly string[];
+  maxCompactLen?: number;
 }
 
 const DEFAULT_MAX_COMPACT_LEN = 140;
@@ -258,7 +259,7 @@ export function extractInlineScriptEvents(input: ExtractInlineScriptEventsInput)
       subcategory,
       isError,
       hasGitCommit,
-      compactCommand: compactInlineCommand(rawCmd),
+      compactCommand: compactInlineCommand(rawCmd, input.maxCompactLen),
     });
   }
 

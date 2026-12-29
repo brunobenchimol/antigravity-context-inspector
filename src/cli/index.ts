@@ -16,7 +16,8 @@ import { analyzeTtlCurve } from "../core/ttl-curve.ts";
 import { loadChildSessionSummaries, loadConversationRaw, loadSessionSummaries } from "../storage/bun-sqlite.ts";
 import { discoverAntigravityPaths, probeAntigravityCandidates } from "../storage/discovery.ts";
 import type { SessionSummary } from "../storage/driver.ts";
-import { formatMainHelp, parseArgs, type CliFlags } from "./args.ts";
+import { parseArgs, type CliFlags } from "./args.ts";
+import { parseBundleArgs, runBundleCommand } from "./bundle-runner.ts";
 import {
   formatAggregateReportMd,
   formatContextBreakdownMd,
@@ -25,9 +26,10 @@ import {
   formatRoutingComparisonMd,
   formatTtlCurveMd,
 } from "./formatters.ts";
+import { formatCommandHelp, formatMainHelp } from "./help.ts";
 import { formatSessionHygieneMd } from "./hygiene-formatter.ts";
 import { formatInspectInlineScriptsMd } from "./inline-scripts-formatter.ts";
-import { executeMineReport, formatMineHelp, formatMineReportMd, loadMineSessionInput } from "./mine-formatter.ts";
+import { executeMineReport, formatMineReportMd, loadMineSessionInput } from "./mine-formatter.ts";
 import { formatSubagentTreeMd } from "./subagent-formatter.ts";
 import { parseWatchArgs, runWatchCommand } from "./watch.ts";
 
@@ -187,13 +189,33 @@ function analyzeMatchedSessions(
 
 async function main(): Promise<void> {
   const rawArgv = process.argv.slice(2);
-  const { cmd, positional, flags } = parseArgs(rawArgv);
-  if (cmd === "mine" && flags.help) {
-    console.log(formatMineHelp());
+  if (rawArgv[0] === "bundle") {
+    try {
+      const bundleOpts = parseBundleArgs(rawArgv);
+      if (bundleOpts.help) {
+        console.log(formatCommandHelp("bundle"));
+        return;
+      }
+      runBundleCommand(bundleOpts);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
     return;
   }
-  if (cmd === "help" || cmd === "--help" || cmd === "-h" || (flags.help && cmd === "help")) {
+
+  const { cmd, positional, flags } = parseArgs(rawArgv);
+  if (cmd === "help") {
+    const topic = positional[0];
+    console.log(topic ? formatCommandHelp(topic) : formatMainHelp());
+    return;
+  }
+  if (cmd === "--help" || cmd === "-h") {
     console.log(formatMainHelp());
+    return;
+  }
+  if (flags.help) {
+    console.log(formatCommandHelp(cmd));
     return;
   }
 
