@@ -1,5 +1,11 @@
 import type { GenTurnTelemetry } from "./gen-metadata.ts";
 import type { ToolStepRecord } from "./steps.ts";
+import {
+  computeStrictTurnGapMs,
+  resolveTurnTimestampSpan,
+  type StepTimestampRecord,
+  type TurnTimestampSpan,
+} from "./turn-timestamps.ts";
 
 export {
   compareRoutingModes,
@@ -114,16 +120,8 @@ const COMPACTION_DROP_THRESHOLD = 5_000;
 const LONG_CONTEXT_THRESHOLD = 200_000;
 const CACHE_TTL_MS = 300_000; // 5 minutos
 
-function findTurnTimestampRange(tools: ToolStepRecord[]): { min: number | null; max: number | null } {
-  let min: number | null = null;
-  let max: number | null = null;
-  for (const t of tools) {
-    const start = t.createdAtMs;
-    const end = t.completedAtMs ?? t.createdAtMs;
-    if (start !== null && (min === null || start < min)) min = start;
-    if (end !== null && (max === null || end > max)) max = end;
-  }
-  return { min, max };
+export interface AnalyzeSessionOptions {
+  plannerTimestamps?: ReadonlyMap<number, StepTimestampRecord>;
 }
 
 function classifyTurnEvent(
@@ -157,6 +155,7 @@ export function analyzeSession(
   meta: { conversationId: string; title: string; lastModifiedTime: string },
   genTurns: GenTurnTelemetry[],
   toolSteps: ToolStepRecord[],
+  options?: AnalyzeSessionOptions,
 ): SessionAnalysis {
   const effectiveGenTurns = genTurns.filter(
     (t) => !(t.totalInputTokens === 0 && t.totalOutputTokens === 0 && t.stepIndices.length === 0),
@@ -165,7 +164,7 @@ export function analyzeSession(
   for (const s of toolSteps) stepsByIdx.set(s.stepIdx, s);
 
   const turns: TurnAnalysis[] = [];
-  let prevLastTs: number | null = null;
+  let prevSpan: TurnTimestampSpan | null = null;
 
   for (let i = 0; i < effectiveGenTurns.length; i++) {
     const curr = effectiveGenTurns[i]!;
@@ -187,11 +186,11 @@ export function analyzeSession(
       .map((idx) => stepsByIdx.get(idx))
       .filter((x): x is ToolStepRecord => x !== undefined);
 
-    const currRange = findTurnTimestampRange(currTools);
-    const timestampMs = currRange.min ?? currRange.max;
-    const gapFromPrevMs =
-      prevLastTs !== null && currRange.min !== null ? Math.max(0, currRange.min - prevLastTs) : null;
-    if (currRange.max !== null) prevLastTs = currRange.max;
+    const currSpan = resolveTurnTimestampSpan(curr.stepIndices, options?.plannerTimestamps, currTools);
+    const timestampMs = currSpan.startMs;
+    const gapFromPrevMs = computeStrictTurnGapMs(prevSpan, currSpan);
+    // Strict no carry-over: always advance prevSpan to T_{n-1}, even when null
+    prevSpan = currSpan;
 
     const event: TurnEvent = prev ? classifyTurnEvent(prev, curr, gapFromPrevMs) : "NORMAL";
 

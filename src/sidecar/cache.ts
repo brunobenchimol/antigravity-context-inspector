@@ -9,6 +9,7 @@ import {
   computeTtlRemainingMs,
 } from "../core/live-metrics.ts";
 import { parseToolStep } from "../core/steps.ts";
+import { extractPlannerStepTimestamps } from "../core/turn-timestamps.ts";
 import { analyzeTtlCurve } from "../core/ttl-curve.ts";
 import {
   listAllConversationsNode,
@@ -283,6 +284,7 @@ export class SidecarService {
         { conversationId, title, lastModifiedTime: new Date(fileMtimeMs).toISOString() },
         genTurns,
         toolSteps,
+        { plannerTimestamps: extractPlannerStepTimestamps(raw.stepRows) },
       );
       const lastTurnRaw = genTurns[genTurns.length - 1];
       const entry: CachedSidecarSession = {

@@ -12,6 +12,7 @@ import {
   type StepRowEnvelopeInput,
   type ToolStepRecord,
 } from "../core/steps.ts";
+import { extractPlannerStepTimestamps } from "../core/turn-timestamps.ts";
 import {
   buildSubagentTree,
   type SubagentTreeNodeInput,
@@ -141,6 +142,7 @@ function decodeSubagentTreeNodeInput(
     },
     genTurns,
     toolSteps,
+    { plannerTimestamps: extractPlannerStepTimestamps(raw.stepRows) },
   );
 
   const chosen = selectLatestSnapshotBlob(raw.genRows);

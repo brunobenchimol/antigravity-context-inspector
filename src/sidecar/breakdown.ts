@@ -8,6 +8,7 @@ import {
 } from "../core/context-breakdown.ts";
 import { parseGenMetadata } from "../core/gen-metadata.ts";
 import { parseToolStep, type ToolStepRecord } from "../core/steps.ts";
+import { extractPlannerStepTimestamps } from "../core/turn-timestamps.ts";
 import {
   loadConversationLiveNode,
   statDbSignatureNode,
@@ -53,6 +54,7 @@ export function decodeSessionWithBreakdown(
     },
     genTurns,
     toolSteps,
+    { plannerTimestamps: extractPlannerStepTimestamps(raw.stepRows) },
   );
 
   const chosen = selectLatestSnapshotBlob(raw.genRows);

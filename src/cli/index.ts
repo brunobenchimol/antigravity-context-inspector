@@ -10,6 +10,7 @@ import { parseGenMetadata } from "../core/gen-metadata.ts";
 import { buildInlineScriptsReport, extractInlineScriptEvents } from "../core/inline-scripts.ts";
 import { buildSessionHygiene } from "../core/session-hygiene.ts";
 import { parseToolStep, type ToolStepRecord } from "../core/steps.ts";
+import { extractPlannerStepTimestamps } from "../core/turn-timestamps.ts";
 import { buildSubagentTree } from "../core/subagent-tree.ts";
 import { analyzeTtlCurve } from "../core/ttl-curve.ts";
 import { loadChildSessionSummaries, loadConversationRaw, loadSessionSummaries } from "../storage/bun-sqlite.ts";
@@ -66,6 +67,7 @@ function buildSessionAnalysis(
     },
     genTurns,
     toolSteps,
+    { plannerTimestamps: extractPlannerStepTimestamps(raw.stepRows) },
   );
   return { analysis, genTurns, toolSteps, steps };
 }

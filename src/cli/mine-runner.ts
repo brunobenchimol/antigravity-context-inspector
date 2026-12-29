@@ -9,6 +9,7 @@ import {
 import { parseGenMetadata } from "../core/gen-metadata.ts";
 import { minePatterns, type MineReport, type MineSessionInput } from "../core/mine.ts";
 import { extractStepWindowStats, parseToolStep, type ToolStepRecord } from "../core/steps.ts";
+import { extractPlannerStepTimestamps } from "../core/turn-timestamps.ts";
 import { loadChildSessionSummaries, loadConversationRaw, statDbSignature } from "../storage/bun-sqlite.ts";
 import type { SessionSummary } from "../storage/driver.ts";
 
@@ -73,6 +74,7 @@ export function loadMineSessionInput(
     },
     genTurns,
     toolSteps,
+    { plannerTimestamps: extractPlannerStepTimestamps(raw.stepRows) },
   );
 
   const chosen = selectLatestSnapshotBlob(raw.genRows);

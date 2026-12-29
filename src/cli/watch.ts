@@ -9,6 +9,7 @@ import {
   type LiveSessionMetrics,
 } from "../core/live-metrics.ts";
 import { parseToolStep } from "../core/steps.ts";
+import { extractPlannerStepTimestamps } from "../core/turn-timestamps.ts";
 import {
   loadConversationRaw,
   loadSessionSummaries,
@@ -291,6 +292,7 @@ export class WatchMonitor {
       },
       genTurns,
       toolSteps,
+      { plannerTimestamps: extractPlannerStepTimestamps(raw.stepRows) },
     );
     const latestStepTs = computeLatestStepTs(toolSteps);
     const fileMtimeMs = Math.max(sig.fileMtimeMs, raw.fileMtimeMs ?? 0);
