@@ -49,24 +49,95 @@
     return { sessionId, rootId, isSubagent, subCount };
   }
 
+  function describeValue(v) {
+    if (v === null) return "null";
+    if (v === undefined) return "undefined";
+    if (typeof v !== "object") return typeof v;
+    const keys = Object.keys(v);
+    return keys.length > 0 ? `keys: ${keys.join(", ")}` : "empty object";
+  }
+
   function callBundleApi(payload) {
     const fetcher = ctx && ctx.getFetcher ? ctx.getFetcher() : window.fetch;
-    return fetcher("/api/bundle", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).then(async (res) => {
-      let json = null;
+    return Promise.resolve(
+      fetcher("/api/bundle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+    ).then(async (res) => {
+      if (!res || typeof res !== "object") {
+        throw new Error(`Invalid response from /api/bundle (${describeValue(res)})`);
+      }
+
+      const isResponseLike =
+        typeof res.json === "function" || typeof res.text === "function";
+      let status = typeof res.status === "number" ? res.status : 0;
+      let contentType = "";
       try {
-        json = await res.json();
+        contentType = (res.headers && typeof res.headers.get === "function" && res.headers.get("Content-Type")) || "";
       } catch {
-        // Non-JSON response fallback
+        contentType = "";
       }
-      if (!res.ok) {
-        throw new Error((json && json.error) || `Export failed (${res.status})`);
+
+      let json = undefined;
+      let rawText = "";
+      let parseErr = "";
+
+      if (!isResponseLike) {
+        json = res;
+      } else if (typeof res.text === "function") {
+        rawText = await res.text();
+        if (rawText) {
+          try {
+            json = JSON.parse(rawText);
+          } catch (err) {
+            parseErr = err && err.message ? err.message : "JSON parse error";
+          }
+        }
+      } else {
+        try {
+          json = await res.json();
+        } catch (err) {
+          parseErr = err && err.message ? err.message : "JSON parse error";
+        }
       }
-      if (json && json.ok === false) {
-        throw new Error(json.error || `Export failed (${json.status || res.status})`);
+
+      const hasOkFlag = typeof res.ok === "boolean";
+      if (hasOkFlag && !res.ok) {
+        const apiErr = json && typeof json === "object" && json.error ? String(json.error) : "";
+        const snippet = rawText ? rawText.replace(/\s+/g, " ").trim().slice(0, 140) : "";
+        throw new Error(apiErr || snippet || `Export failed (HTTP ${status || "error"})`);
+      }
+
+      // Raw text fallback for copy actions when server returns plain markdown/json text
+      if (
+        (json === undefined || json === null) &&
+        rawText &&
+        payload &&
+        payload.action === "copy" &&
+        !contentType.toLowerCase().includes("application/json")
+      ) {
+        return {
+          ok: true,
+          status: status || 200,
+          action: "copy",
+          mode: payload.mode || "md",
+          encoding: "utf8",
+          body: rawText,
+          byteLength: rawText.length,
+        };
+      }
+
+      if (!json || typeof json !== "object") {
+        const detail = parseErr || (rawText ? rawText.replace(/\s+/g, " ").trim().slice(0, 120) : describeValue(json));
+        throw new Error(
+          `Unexpected response from /api/bundle (status ${status || "unknown"}, ${contentType || "no content-type"}): ${detail}`,
+        );
+      }
+
+      if (json.ok === false) {
+        throw new Error(json.error || `Export failed (${json.status || status || "error"})`);
       }
       return json;
     });
@@ -283,10 +354,12 @@
       if (action === "copy-md" || action === "copy-json") {
         const mode = action === "copy-json" ? "json" : "md";
         const data = await callBundleApi({ ...common, action: "copy", mode });
-        const text = typeof data.body === "string" ? data.body : "";
-        await copyTextWithFallback(text);
+        if (!data || typeof data !== "object" || typeof data.body !== "string") {
+          throw new Error(`Invalid copy payload from /api/bundle (${describeValue(data)})`);
+        }
+        await copyTextWithFallback(data.body);
         const label = mode === "json" ? "JSON" : "Markdown";
-        setFeedback("ok", `Copied ${label} (${fmtKb(data.byteLength || text.length)})`);
+        setFeedback("ok", `Copied ${label} (${fmtKb(data.byteLength || data.body.length)})`);
       } else {
         const dirInput = byId("exportDirInput");
         const chosenDir = (dirInput ? dirInput.value : outputDir).trim();
@@ -298,6 +371,9 @@
           mode,
           outputDir: chosenDir || undefined,
         });
+        if (!data || typeof data !== "object" || typeof data.savedPath !== "string" || !data.savedPath) {
+          throw new Error(`Invalid save payload from /api/bundle (${describeValue(data)})`);
+        }
         if (chosenDir && (!defaultDir || chosenDir !== defaultDir)) {
           writeStoredDir(data.targetDir || chosenDir);
         } else if (!chosenDir && data.targetDir) {

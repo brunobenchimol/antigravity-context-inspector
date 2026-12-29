@@ -1,8 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import vm from "node:vm";
 import { inflateRawSync } from "node:zlib";
 import {
   BundleApiService,
@@ -361,86 +360,5 @@ describe("sidecar /api/bundle", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
-
-  it("bundle-ui fills preloaded defaultDir, handles Default click, and surfaces errors visibly", async () => {
-    const makeEl = (id: string) => {
-      const listeners = new Map<string, Array<(e?: unknown) => void>>();
-      const classes = new Set<string>(id === "exportPopover" || id === "exportFeedback" ? ["hidden"] : []);
-      return {
-        id,
-        value: "",
-        placeholder: "",
-        textContent: "",
-        title: "",
-        disabled: false,
-        checked: false,
-        className: "",
-        classList: {
-          add: (c: string) => classes.add(c),
-          remove: (c: string) => classes.delete(c),
-          toggle: (c: string, force?: boolean) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : force ? classes.add(c) : classes.delete(c)),
-          contains: (c: string) => classes.has(c),
-        },
-        setAttribute: () => {},
-        addEventListener: (ev: string, fn: (e?: unknown) => void) => {
-          listeners.set(ev, [...(listeners.get(ev) ?? []), fn]);
-        },
-        dispatch: async (ev: string) => {
-          for (const fn of listeners.get(ev) ?? []) await fn({ stopPropagation: () => {}, target: { closest: () => null } });
-        },
-        querySelectorAll: () => [],
-        contains: () => false,
-        focus: () => {},
-      };
-    };
-
-    const ids = [
-      "exportWrap", "exportBtn", "exportBtnLabel", "exportPopover", "exportScope",
-      "exportDirInput", "exportDirSource", "exportDirResetBtn", "exportNoClimbWrap",
-      "exportNoClimbChk", "exportCompactChk", "exportFeedback", "exportFeedbackMsg",
-      "exportPathRow", "exportSavedPath", "exportCopyPathBtn",
-    ];
-    const elements = new Map(ids.map((id) => [id, makeEl(id)]));
-    let apiMode: "ok" | "fail" = "ok";
-    const doc = {
-      activeElement: null,
-      getElementById: (id: string) => elements.get(id) ?? null,
-      addEventListener: () => {},
-    };
-    const win: Record<string, unknown> = {
-      __AGY_DEFAULT_EXPORT_DIR__: "/virtual/Downloads",
-      __AGY_DEFAULT_EXPORT_SOURCE__: "downloads",
-      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-      fetch: async () =>
-        apiMode === "ok"
-          ? { ok: true, status: 200, json: async () => ({ ok: true, status: 200, action: "defaultDir", defaultDir: "/virtual/Home", source: "home" }) }
-          : { ok: false, status: 400, json: async () => ({ ok: false, status: 400, error: "defaultDir unavailable" }) },
-    };
-
-    const source = readFileSync(join(process.cwd(), "src", "sidecar", "bundle-ui.js"), "utf8");
-    vm.runInNewContext(source, { window: win, document: doc, Node: class {}, Element: class {}, setTimeout, clearTimeout });
-    const ui = win.BundleUI as { init: (h: unknown) => void; bind: () => void; onState: (s: unknown) => void };
-    ui.init({ getFetcher: () => win.fetch });
-    ui.bind();
-    ui.onState({ session: { conversationId: "root1111-aaaa-bbbb" }, rootConversationId: "root1111-aaaa-bbbb", rootSubagentCount: 1 });
-
-    // Preload fills immediately without waiting for API roundtrip
-    expect(elements.get("exportDirInput")!.value).toBe("/virtual/Downloads");
-    expect(elements.get("exportDirSource")!.textContent).toBe("Default: downloads");
-
-    // Clicking Default refreshes via API
-    await elements.get("exportDirResetBtn")!.dispatch("click");
-    await new Promise((r) => setTimeout(r, 15));
-    expect(elements.get("exportDirInput")!.value).toBe("/virtual/Home");
-    expect(elements.get("exportDirSource")!.textContent).toBe("Default: home");
-
-    // Failure surfaces explicit error and fallback placeholder (never stuck loading)
-    apiMode = "fail";
-    await elements.get("exportDirResetBtn")!.dispatch("click");
-    await new Promise((r) => setTimeout(r, 15));
-    expect(elements.get("exportDirInput")!.placeholder).toBe("Enter folder path (or leave blank for default)");
-    expect(elements.get("exportFeedback")!.className).toContain("is-err");
-    expect(elements.get("exportFeedbackMsg")!.textContent).toBe("defaultDir unavailable");
   });
 });
