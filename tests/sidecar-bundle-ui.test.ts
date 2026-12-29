@@ -262,4 +262,53 @@ describe("sidecar bundle-ui response handling and regression guards", () => {
     expect(h.elements.get("exportFeedback")!.className).toContain("is-err");
     expect(h.elements.get("exportFeedbackMsg")!.textContent).toBe("defaultDir unavailable");
   });
+
+  it("handles raw BundleDocument JSON responses (text, object, compact) and envelope in Copy JSON", async () => {
+    const rawDoc = {
+      meta: { schemaVersion: 1, rootShortId: "root1111" },
+      overview: { kpis: { totalTurns: 2 } },
+      mine: { header: { validSessions: 1 } },
+      sessions: [{ role: "parent" }],
+    };
+
+    // 1. Raw HTTP JSON text (preserves exact formatting)
+    const rawPretty = JSON.stringify(rawDoc, null, 2);
+    const hText = createHarness(async () =>
+      new Response(rawPretty, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }),
+    );
+    await hText.clickAction("copy-json");
+    expect(hText.copied[0]).toBe(rawPretty);
+    expect(JSON.parse(hText.copied[0]!)).toEqual(rawDoc);
+    expect(hText.elements.get("exportFeedback")!.className).toContain("is-ok");
+    expect(hText.elements.get("exportFeedbackMsg")!.textContent).toMatch(/^Copied JSON \(/);
+
+    // 2. Pre-parsed object (normal indented)
+    const hObj = createHarness(async () => rawDoc);
+    await hObj.clickAction("copy-json");
+    expect(hObj.copied[0]).toContain("\n");
+    expect(JSON.parse(hObj.copied[0]!)).toEqual(rawDoc);
+    expect(hObj.elements.get("exportFeedbackMsg")!.textContent).toMatch(/^Copied JSON \(/);
+
+    // 3. Pre-parsed object with Compact checked (minified)
+    const hCompact = createHarness(async () => rawDoc);
+    const chk = hCompact.elements.get("exportCompactChk")!;
+    chk.checked = true;
+    await chk.dispatch("change", { target: chk });
+    await hCompact.clickAction("copy-json");
+    expect(hCompact.copied[0]).not.toContain("\n");
+    expect(JSON.parse(hCompact.copied[0]!)).toEqual(rawDoc);
+    expect(hCompact.elements.get("exportFeedbackMsg")!.textContent).toMatch(/^Copied JSON \(/);
+
+    // 4. Envelope { ok: true, body: "{...}" }
+    const envBody = JSON.stringify(rawDoc);
+    const hEnv = createHarness(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, status: 200, action: "copy", mode: "json", encoding: "utf8", body: envBody, byteLength: envBody.length }),
+    }));
+    await hEnv.clickAction("copy-json");
+    expect(hEnv.copied[0]).toBe(envBody);
+    expect(JSON.parse(hEnv.copied[0]!)).toEqual(rawDoc);
+    expect(hEnv.elements.get("exportFeedbackMsg")!.textContent).toMatch(/^Copied JSON \(/);
+  });
 });

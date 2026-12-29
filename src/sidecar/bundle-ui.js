@@ -136,8 +136,16 @@
         );
       }
 
-      if (json.ok === false) {
+      if (json.ok === false || (typeof json.ok !== "boolean" && typeof json.error === "string" && json.error)) {
         throw new Error(json.error || `Export failed (${json.status || status || "error"})`);
+      }
+      if (
+        payload && payload.action === "copy" && payload.mode === "json" &&
+        typeof json.ok !== "boolean" && typeof json.body !== "string" && json.meta && json.sessions
+      ) {
+        const body = rawText || JSON.stringify(json, null, payload.compact ? 0 : 2);
+        const bytes = typeof TextEncoder === "function" ? new TextEncoder().encode(body).byteLength : body.length;
+        return { ok: true, status: status || 200, action: "copy", mode: "json", encoding: "utf8", body, byteLength: bytes };
       }
       return json;
     });
