@@ -169,6 +169,10 @@ async function detectActiveConversationId() {
   return undefined;
 }
 
+const EVENT_TIPS = {
+  CACHE_BUST: "Cache miss without model switch or compaction (idle < 5m or unknown gap). Protocol does not report cause — may be prefix mutation, server eviction/replica switch, or implicit cache decay.",
+  CACHE_BUST_IDLE: "Cache miss after ≥ 5m idle. Protocol does not report cause or guarantee a fixed TTL — 5m is an empirical reference only (see TTL Curve).",
+};
 function updateTtlClock() {
   if (!lastState) return;
   const elapsed = Date.now() - lastState.updatedAtMs;
@@ -178,21 +182,21 @@ function updateTtlClock() {
     el("ttlClock").textContent = formatMmSs(rem);
     const badge = el("ttlBadge");
     if (rem <= 0) {
-      badge.className = "badge b-danger"; badge.textContent = "EXPIRED";
-      el("ttlSub").textContent = "Next turn rehydrates prompt cache (Fresh Input)";
+      badge.className = "badge b-warn"; badge.textContent = "IDLE ≥5M";
+      el("ttlSub").textContent = "Higher cache miss risk after ~5m idle (not guaranteed — see TTL Curve)";
     } else if (sec <= 60) {
       badge.className = "badge b-warn"; badge.textContent = "< 1 MIN";
-      el("ttlSub").textContent = "Warning: prompt cache window about to expire";
+      el("ttlSub").textContent = "5m idle reference · implicit cache may still miss earlier (see TTL Curve)";
     } else {
       badge.className = "badge b-ok"; badge.textContent = "WARM";
-      el("ttlSub").textContent = "Cache warm (5 min timer resets on every turn)";
+      el("ttlSub").textContent = "5m idle reference · implicit cache may still miss earlier (see TTL Curve)";
     }
   }
   for (const cell of el("activeBody").querySelectorAll("td[data-ttl]")) {
     const base = Number(cell.getAttribute("data-ttl") || 0);
     const rem = Math.max(0, base - elapsed);
-    cell.textContent = rem <= 0 ? "EXP" : formatMmSs(rem);
-    cell.style.color = rem <= 0 ? "var(--ci-danger)" : rem <= 60_000 ? "var(--ci-warn)" : "var(--ci-fg)";
+    cell.textContent = rem <= 0 ? "≥5m" : formatMmSs(rem);
+    cell.style.color = rem <= 60_000 ? "var(--ci-warn)" : "var(--ci-fg)";
   }
 }
 
@@ -245,7 +249,7 @@ function renderActiveSessions(activeSessions, selectedId) {
       return `<tr class="active-row${sel}" data-id="${esc(a.conversationId)}" title="${esc(tip)}">
         <td>${esc(a.title || a.conversationId.slice(0, 8))}</td>
         <td class="r" style="color:${z.color};">${fmtK(a.currentContextTokens)}</td>
-        <td class="r" data-ttl="${a.ttlRemainingMs}">${a.ttlRemainingMs <= 0 ? "EXP" : formatMmSs(a.ttlRemainingMs)}</td>
+        <td class="r" data-ttl="${a.ttlRemainingMs}">${a.ttlRemainingMs <= 0 ? "≥5m" : formatMmSs(a.ttlRemainingMs)}</td>
         <td class="r">${Math.round((a.cacheHitRatio || 0) * 100)}%</td>
       </tr>`;
     })
@@ -390,7 +394,7 @@ function render() {
   el("kpiModel").title = modelName;
   el("kpiSwitches").textContent = `${s.modelSwitchCount} switches (${s.modelSwitchColdStarts} cold)`;
   el("kpiCache").textContent = `${fmtPct(s.cacheHitRatio)} / ${fmtPct(lastRatio)}`;
-  el("kpiBusts").textContent = `${s.cacheBustCount} busts (${s.ttlCacheBustCount} TTL)`;
+  el("kpiBusts").textContent = `${s.cacheBustCount} busts (${s.ttlCacheBustCount} ≥5m idle)`;
   el("kpiTotalIn").textContent = fmtK(s.totalInput);
   el("kpiFreshCache").textContent = `Fresh: ${fmtK(s.totalFreshInput)} | Cache: ${fmtK(s.totalCacheRead)}`;
   el("kpiTurns").textContent = String(s.turnCount);
@@ -431,7 +435,8 @@ function render() {
           const outTip = tOut > 0
             ? `Output: ${fmt(tOut)} (Thinking: ${fmt(tThk)} | Reply: ${fmt(tRep)})`
             : "Output: 0";
-          return `<tr><td class="nowrap">${t.genIdx}</td><td class="mono nowrap"${timeTitle}>${time.text}</td><td title="${esc(t.event)}">${esc(t.event)}</td><td class="r nowrap">${fmtK(t.freshInputTokens)}</td><td class="r nowrap">${fmtK(t.cacheReadTokens)}</td><td class="r nowrap">${sign}${fmtK(t.deltaInputTokens)}</td><td class="r nowrap" title="${esc(outTip)}">${outText}</td><td class="r nowrap" title="${esc(outTip)}">${thkText}</td></tr>`;
+          const evTip = EVENT_TIPS[t.event];
+          return `<tr><td class="nowrap">${t.genIdx}</td><td class="mono nowrap"${timeTitle}>${time.text}</td><td${evTip ? ` class="tip" title="${esc(evTip)}"` : ` title="${esc(t.event)}"`}>${esc(t.event)}</td><td class="r nowrap">${fmtK(t.freshInputTokens)}</td><td class="r nowrap">${fmtK(t.cacheReadTokens)}</td><td class="r nowrap">${sign}${fmtK(t.deltaInputTokens)}</td><td class="r nowrap" title="${esc(outTip)}">${outText}</td><td class="r nowrap" title="${esc(outTip)}">${thkText}</td></tr>`;
         })
         .join("") ||
       `<tr><td colspan="8" class="muted">${eventsOnly ? "No non-normal events in this session" : "No turns"}</td></tr>`;

@@ -78,7 +78,7 @@ export function computeIdleSplit(
     const t = analysis.turns[i]!;
     const isFreshRehydration =
       t.event === "CACHE_BUST" ||
-      t.event === "CACHE_BUST_TTL" ||
+      t.event === "CACHE_BUST_IDLE" ||
       t.isColdStartSwitch ||
       (t.cacheReadTokens === 0 && t.freshInputTokens > 0);
     if (isFreshRehydration) {

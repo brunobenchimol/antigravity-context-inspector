@@ -159,7 +159,7 @@ describe("turn-timestamps", () => {
     expect(analysis.turns[1]?.gapFromPrevMs).toBe(finalTurnStartMs - plannerEndMs);
   });
 
-  test("strictly forbids gap carry-over across a null-timestamp turn (never emits CACHE_BUST_TTL)", () => {
+  test("strictly forbids gap carry-over across a null-timestamp turn (never emits CACHE_BUST_IDLE)", () => {
     const t66Start = Date.UTC(2026, 11, 29, 4, 34, 20, 0);
     const t66End = Date.UTC(2026, 11, 29, 4, 34, 28, 0);
     const t68Start = Date.UTC(2026, 11, 29, 4, 39, 39, 0); // +311s from t66End

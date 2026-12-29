@@ -44,12 +44,12 @@ function makeTool(overrides: Partial<ToolStepRecord> & { stepIdx: number; toolNa
 }
 
 describe("forensic session analyzer", () => {
-  test("detecta cache bust por TTL, compactação e atribui custo quadrático até compactação", () => {
+  test("detecta cache bust por ociosidade (>=5m), compactação e atribui custo quadrático até compactação", () => {
     const t0 = 1_700_000_000_000;
     const turns: GenTurnTelemetry[] = [
       makeTurn({ genIdx: 0, stepIndices: [1, 2], freshInputTokens: 50_000, cacheReadTokens: 0 }),
       makeTurn({ genIdx: 1, stepIndices: [3, 4], freshInputTokens: 10_000, cacheReadTokens: 50_000 }),
-      // Pausa de 6 min -> CACHE_BUST_TTL
+      // Pausa de 6 min -> CACHE_BUST_IDLE
       makeTurn({ genIdx: 2, stepIndices: [5, 6], freshInputTokens: 62_000, cacheReadTokens: 0 }),
       // Compactação (-42k tokens)
       makeTurn({ genIdx: 3, stepIndices: [7, 8], freshInputTokens: 20_000, cacheReadTokens: 0 }),
@@ -91,6 +91,7 @@ describe("forensic session analyzer", () => {
     expect(res.turn0FreshInput).toBe(50_000);
     expect(res.cacheBustCount).toBe(1);
     expect(res.ttlCacheBustCount).toBe(1);
+    expect(res.turns[2]?.event).toBe("CACHE_BUST_IDLE");
     expect(res.compactionCount).toBe(1);
 
     // read_file injetou +10k no turno 1; compactação ocorre no turno 3 -> 2 turnos restantes (1 e 2) = 20k AUC

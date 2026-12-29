@@ -16,7 +16,7 @@ export {
 export type TurnEvent =
   | "NORMAL"
   | "CACHE_BUST"
-  | "CACHE_BUST_TTL"
+  | "CACHE_BUST_IDLE"
   | "COMPACTION"
   | "MODEL_SWITCH";
 
@@ -145,7 +145,7 @@ function classifyTurnEvent(
     curr.cacheReadTokens < expectedCache * 0.6 &&
     curr.freshInputTokens > expectedCache * 0.4
   ) {
-    return gapMs !== null && gapMs >= CACHE_TTL_MS ? "CACHE_BUST_TTL" : "CACHE_BUST";
+    return gapMs !== null && gapMs >= CACHE_TTL_MS ? "CACHE_BUST_IDLE" : "CACHE_BUST";
   }
 
   return "NORMAL";
@@ -357,8 +357,8 @@ export function analyzeSession(
     totalThinking,
     totalReply,
     cacheHitRatio: totalInput > 0 ? totalCacheRead / totalInput : 0,
-    cacheBustCount: turns.filter((t) => t.event === "CACHE_BUST" || t.event === "CACHE_BUST_TTL").length,
-    ttlCacheBustCount: turns.filter((t) => t.event === "CACHE_BUST_TTL").length,
+    cacheBustCount: turns.filter((t) => t.event === "CACHE_BUST" || t.event === "CACHE_BUST_IDLE").length,
+    ttlCacheBustCount: turns.filter((t) => t.event === "CACHE_BUST_IDLE").length,
     compactionCount: turns.filter((t) => t.event === "COMPACTION").length,
     longContextTurns: turns.filter((t) => t.totalInputTokens > LONG_CONTEXT_THRESHOLD).length,
     turns,

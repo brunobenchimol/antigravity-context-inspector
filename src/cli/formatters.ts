@@ -181,7 +181,7 @@ export function formatSessionInspectMd(
     `| Pico de Contexto | ${fmtNum(s.peakInputTokens)} |`,
     `| Total Input (Fresh / Cache) | ${fmtNum(s.totalInput)} (${fmtNum(s.totalFreshInput)} / ${fmtNum(s.totalCacheRead)}) |`,
     `| Cache Hit Ratio | ${fmtPct(s.cacheHitRatio)} |`,
-    `| Cache Busts (TTL ≥ 5min) | ${s.cacheBustCount} (${s.ttlCacheBustCount}) |`,
+    `| Cache Busts (idle ≥ 5m) | ${s.cacheBustCount} (${s.ttlCacheBustCount}) |`,
     `| Compactações / Turnos >200k | ${s.compactionCount} / ${s.longContextTurns} |`,
     `| Output (Thinking / Reply) | ${formatInspectOutputHeader(s)} |`,
     "",
@@ -228,6 +228,12 @@ export function formatSessionInspectMd(
       `| ${t.genIdx} | ${formatTurnTime(t.timestampMs)} | ${t.event} | ${fmtNum(t.freshInputTokens)} | ${fmtNum(t.cacheReadTokens)} | ${fmtNum(t.totalInputTokens)} | ${t.deltaInputTokens >= 0 ? "+" : ""}${fmtNum(t.deltaInputTokens)} | ${outCol} | ${gapStr} | ${t.modelLabel} |`,
     );
   }
+  if (notable.some((t) => t.event === "CACHE_BUST" || t.event === "CACHE_BUST_IDLE")) {
+    lines.push(
+      "",
+      "> *Nota: O protocolo não informa a causa do cache miss (pode ser mutação de prefixo, eviction/réplica ou ociosidade); o corte de 5 min em `CACHE_BUST_IDLE` é apenas referência empírica.*",
+    );
+  }
 
   if (breakdown) {
     lines.push("", formatContextBreakdownMd(breakdown, { headingLevel: 2 }));
@@ -247,12 +253,12 @@ export function formatAggregateReportMd(r: AggregateReport): string {
     `| Cache Hit Ratio Ponderado | ${fmtPct(r.weightedCacheHitRatio)} |`,
     `| Média Turno 0 Fresh Input | ${fmtNum(r.avgTurn0FreshInput)} |`,
     `| Média Pico de Contexto | ${fmtNum(r.avgPeakInput)} |`,
-    `| Cache Busts Totais (TTL ≥ 5min) | ${r.totalCacheBusts} (${r.totalTtlCacheBusts}) |`,
+    `| Cache Busts Totais (idle ≥ 5m) | ${r.totalCacheBusts} (${r.totalTtlCacheBusts}) |`,
     `| Compactações / Turnos >200k | ${r.totalCompactions} / ${r.totalLongContextTurns} |`,
     "",
     "## Sessões Analisadas",
     "",
-    "| ID | Data | Turnos | T0 Fresh | Pico | Total In | Cache % | Busts (TTL) | Comp. | >200k | Título |",
+    "| ID | Data | Turnos | T0 Fresh | Pico | Total In | Cache % | Busts (≥5m idle) | Comp. | >200k | Título |",
     "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
   ];
 

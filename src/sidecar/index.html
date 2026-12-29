@@ -229,7 +229,7 @@
 
     <div class="card">
       <div class="row between">
-        <span class="kpi-label tip" title="Prompt cache idle countdown between turns. Resets to 05:00 on every turn or tool call. Separate from 5h/7d quota windows.">Prompt Cache TTL (5 min idle)</span>
+        <span class="kpi-label tip" title="Empirical 5-minute idle countdown between turns (resets on each turn or tool call). Implicit prompt cache has probabilistic decay with no guaranteed fixed TTL. Separate from 5h/7d quota windows.">Prompt Cache Idle Ref. (5m)</span>
         <span id="ttlBadge" class="badge b-ok">WARM</span>
       </div>
       <div id="ttlClock" class="kpi-val mono">05:00</div>
@@ -243,9 +243,9 @@
         <div id="kpiSwitches" class="kpi-sub">0 switches (0 cold)</div>
       </div>
       <div class="card">
-        <div class="kpi-label tip" title="Share of input tokens served from prompt cache (session total / latest turn). Busts count full cache misses (TTL = >5 min idle).">Cache Hit (Global / Last)</div>
+        <div class="kpi-label tip" title="Share of input tokens served from prompt cache (session total / latest turn). Busts count full cache misses without model switch or compaction; the protocol does not report cause and 5m is an empirical reference only.">Cache Hit (Global / Last)</div>
         <div id="kpiCache" class="kpi-val mono">0.0%</div>
-        <div id="kpiBusts" class="kpi-sub">0 busts (0 TTL)</div>
+        <div id="kpiBusts" class="kpi-sub tip" title="Cache misses without model switch or compaction. Protocol does not report cause (may be prefix mutation, eviction/replica switch, or idle decay); 5m is an empirical reference only.">0 busts (0 ≥5m idle)</div>
       </div>
       <div class="card">
         <div class="kpi-label tip" title="Cumulative input tokens sent across all turns in this session, split between uncached Fresh Input and cached reads.">Total Input</div>
@@ -365,6 +365,7 @@
         <select id="ttlWsFilter" aria-label="Filter TTL curve by workspace"><option value="ALL">All Workspaces</option></select>
       </div>
       <div id="ttlSummary" class="kpi-sub mono">Open tab to compute empirical prompt cache survival curve.</div>
+      <div class="kpi-sub">Measures empirical implicit cache survival by idle pause (probabilistic decay, not a fixed TTL).</div>
     </div>
     <div class="card">
       <div class="row between">
