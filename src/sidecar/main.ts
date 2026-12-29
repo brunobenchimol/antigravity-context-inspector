@@ -56,7 +56,10 @@ function resolveSidecarVersion(): string {
 const sidecarVersion = resolveSidecarVersion();
 const service = new SidecarService(conversationsDir, summariesDbPath, snapDir);
 const mineService = new MineApiService(conversationsDir, summariesDbPath, snapDir);
-const bundleService = new BundleApiService(conversationsDir, summariesDbPath, snapDir);
+const bundleService = new BundleApiService(conversationsDir, summariesDbPath, snapDir, undefined, [
+  dataDir,
+  conversationsDir,
+]);
 let loggedPreloadProbe = false;
 
 const app = new SidecarApp();

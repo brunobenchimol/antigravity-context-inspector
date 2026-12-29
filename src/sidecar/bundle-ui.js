@@ -1,63 +1,146 @@
 (function () {
+  const STORAGE_KEY_DIR = "agy-ctx-export-dir";
+
   let ctx = null;
   let lastState = null;
   let open = false;
   let busy = false;
-  let feedbackTimer = null;
+  let defaultDir = "";
+  let defaultDirSource = "";
+  let defaultDirLoaded = false;
+  let defaultDirLoading = false;
+  let outputDir = "";
   let compact = false;
   let currentNodeOnly = false;
-  let feedbackText = "";
-  let feedbackKind = "";
+  let feedback = null; // { kind: "ok" | "err" | "muted", title: string, path?: string }
+  let copyPathResetTimer = null;
 
   const byId = (id) => document.getElementById(id);
   const fmtKb = (bytes) => `${(Number(bytes || 0) / 1024).toFixed(1)} KB`;
+
+  function readStoredDir() {
+    try {
+      const v = window.localStorage && window.localStorage.getItem(STORAGE_KEY_DIR);
+      return v ? v.trim() : "";
+    } catch {
+      return "";
+    }
+  }
+
+  function writeStoredDir(dir) {
+    try {
+      if (!window.localStorage) return;
+      if (dir) window.localStorage.setItem(STORAGE_KEY_DIR, dir);
+      else window.localStorage.removeItem(STORAGE_KEY_DIR);
+    } catch {
+      // Ignore storage restrictions inside WebViews
+    }
+  }
 
   function getActiveSessionInfo() {
     const s = lastState && lastState.session ? lastState.session : null;
     const sessionId = s && s.conversationId ? s.conversationId : "";
     const rootId = (lastState && lastState.rootConversationId) || sessionId;
-    const isSubagent = Boolean(lastState && lastState.parentConversationId && sessionId && sessionId !== rootId);
+    const isSubagent = Boolean(
+      lastState && lastState.parentConversationId && sessionId && sessionId !== rootId,
+    );
     const subCount = Number((lastState && lastState.rootSubagentCount) || 0);
     return { sessionId, rootId, isSubagent, subCount };
   }
 
-  function clearFeedbackTimer() {
-    if (feedbackTimer) {
-      clearTimeout(feedbackTimer);
-      feedbackTimer = null;
+  function callBundleApi(payload) {
+    const fetcher = ctx && ctx.getFetcher ? ctx.getFetcher() : window.fetch;
+    return fetcher("/api/bundle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(async (res) => {
+      let json = null;
+      try {
+        json = await res.json();
+      } catch {
+        // Non-JSON response fallback
+      }
+      if (!res.ok) {
+        throw new Error((json && json.error) || `Export failed (${res.status})`);
+      }
+      if (json && json.ok === false) {
+        throw new Error(json.error || `Export failed (${json.status || res.status})`);
+      }
+      return json;
+    });
+  }
+
+  async function ensureDefaultDir(forceApply) {
+    if (defaultDirLoading) return;
+    if (defaultDirLoaded && !forceApply) return;
+    defaultDirLoading = true;
+    try {
+      const data = await callBundleApi({ action: "defaultDir" });
+      if (data && typeof data.defaultDir === "string") {
+        defaultDir = data.defaultDir;
+        defaultDirSource = data.source || "";
+        defaultDirLoaded = true;
+        if (forceApply || !outputDir) {
+          outputDir = defaultDir;
+          const input = byId("exportDirInput");
+          if (input) input.value = outputDir;
+        }
+      }
+    } catch {
+      // Keep input editable if default resolution fails
+    } finally {
+      defaultDirLoading = false;
+      syncUi();
     }
   }
 
-  function setFeedback(text, kind, autoClearMs) {
-    clearFeedbackTimer();
-    feedbackText = text || "";
-    feedbackKind = kind || "";
-    renderFeedback();
-    if (feedbackText && autoClearMs > 0) {
-      feedbackTimer = setTimeout(() => {
-        feedbackText = "";
-        feedbackKind = "";
-        renderFeedback();
-      }, autoClearMs);
+  function setFeedback(kind, title, savedPath) {
+    feedback = title ? { kind, title, path: savedPath || "" } : null;
+    if (copyPathResetTimer) {
+      clearTimeout(copyPathResetTimer);
+      copyPathResetTimer = null;
     }
+    renderFeedback();
   }
 
   function renderFeedback() {
-    const el = byId("exportFeedback");
-    if (!el) return;
-    if (!feedbackText) {
-      el.textContent = "";
-      el.className = "export-feedback hidden";
+    const box = byId("exportFeedback");
+    const msgEl = byId("exportFeedbackMsg");
+    const pathRow = byId("exportPathRow");
+    const pathEl = byId("exportSavedPath");
+    const copyPathBtn = byId("exportCopyPathBtn");
+    if (!box || !msgEl) return;
+
+    if (!feedback) {
+      box.className = "export-feedback hidden";
+      msgEl.textContent = "";
+      if (pathRow) pathRow.classList.add("hidden");
+      if (pathEl) pathEl.textContent = "";
       return;
     }
-    el.textContent = feedbackText;
-    el.className = `export-feedback${feedbackKind ? ` is-${feedbackKind}` : ""}`;
+
+    box.className = `export-feedback is-${feedback.kind}`;
+    msgEl.textContent = feedback.title;
+    const hasPath = Boolean(feedback.path);
+    if (pathRow) pathRow.classList.toggle("hidden", !hasPath);
+    if (pathEl) {
+      pathEl.textContent = feedback.path || "";
+      pathEl.title = feedback.path || "";
+    }
+    if (copyPathBtn && !copyPathResetTimer) {
+      copyPathBtn.textContent = "Copy Path";
+      copyPathBtn.disabled = false;
+    }
   }
 
   function syncUi() {
     const btn = byId("exportBtn");
     const pop = byId("exportPopover");
     const scopeEl = byId("exportScope");
+    const dirInput = byId("exportDirInput");
+    const dirSourceEl = byId("exportDirSource");
+    const resetBtn = byId("exportDirResetBtn");
     const noClimbWrap = byId("exportNoClimbWrap");
     const noClimbInput = byId("exportNoClimbChk");
     const compactInput = byId("exportCompactChk");
@@ -66,14 +149,12 @@
 
     const info = getActiveSessionInfo();
     const hasSession = Boolean(info.sessionId);
-    btn.disabled = !hasSession || busy;
+    btn.disabled = !hasSession;
     btn.setAttribute("aria-expanded", String(open && hasSession));
     pop.classList.toggle("hidden", !open || !hasSession);
     if (labelEl) labelEl.textContent = busy ? "Exporting..." : "Export ▾";
 
-    if (!info.isSubagent && currentNodeOnly) {
-      currentNodeOnly = false;
-    }
+    if (!info.isSubagent && currentNodeOnly) currentNodeOnly = false;
     if (noClimbWrap) noClimbWrap.classList.toggle("hidden", !info.isSubagent);
     if (noClimbInput) {
       noClimbInput.disabled = !info.isSubagent || busy;
@@ -82,6 +163,22 @@
     if (compactInput) {
       compactInput.disabled = busy;
       compactInput.checked = compact;
+    }
+    if (dirInput) {
+      if (document.activeElement !== dirInput && dirInput.value !== outputDir) {
+        dirInput.value = outputDir;
+      }
+      dirInput.disabled = busy;
+    }
+    if (resetBtn) resetBtn.disabled = busy;
+    if (dirSourceEl) {
+      const label =
+        defaultDir && outputDir === defaultDir && defaultDirSource
+          ? `Default: ${defaultDirSource}`
+          : outputDir
+            ? "Custom folder"
+            : "";
+      dirSourceEl.textContent = label;
     }
 
     if (scopeEl) {
@@ -96,9 +193,7 @@
     }
 
     const actionButtons = pop.querySelectorAll("button[data-export-action]");
-    for (const ab of actionButtons) {
-      ab.disabled = !hasSession || busy;
-    }
+    for (const ab of actionButtons) ab.disabled = !hasSession || busy;
     renderFeedback();
   }
 
@@ -109,104 +204,13 @@
   }
 
   function togglePopover() {
-    if (busy || !getActiveSessionInfo().sessionId) return;
+    if (!getActiveSessionInfo().sessionId) return;
     open = !open;
-    if (open) setFeedback("", "", 0);
+    if (open) {
+      if (!outputDir) outputDir = readStoredDir();
+      ensureDefaultDir(false);
+    }
     syncUi();
-  }
-
-  function decodeBase64ToBytes(b64) {
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return bytes;
-  }
-
-  async function requestBundle(mode) {
-    const info = getActiveSessionInfo();
-    if (!info.sessionId) throw new Error("No active session selected");
-    const fetcher = ctx && ctx.getFetcher ? ctx.getFetcher() : window.fetch;
-    const payload = {
-      sessionId: info.sessionId,
-      mode,
-      compact: Boolean(compact),
-      noClimb: Boolean(info.isSubagent && currentNodeOnly),
-    };
-
-    const res = await fetcher("/api/bundle", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const contentType = (res.headers && res.headers.get("Content-Type")) || "";
-    if (!res.ok) {
-      let msg = `Export failed (${res.status})`;
-      try {
-        const errJson = await res.json();
-        if (errJson && errJson.error) msg = errJson.error;
-      } catch {
-        // Ignore parse error and keep HTTP status message
-      }
-      throw new Error(msg);
-    }
-
-    // Raw binary/text HTTP response path (e.g., direct GET /api/bundle server)
-    const headerFilename = res.headers && res.headers.get("X-Bundle-Filename");
-    if (headerFilename && !contentType.toLowerCase().includes("application/json")) {
-      const blob = await res.blob();
-      const text = mode === "md" ? await blob.text() : null;
-      return {
-        filename: headerFilename,
-        contentType: contentType || blob.type || "application/octet-stream",
-        blob,
-        text,
-        byteLength: blob.size,
-      };
-    }
-
-    const data = await res.json();
-    if (data && data.ok === false) {
-      throw new Error(data.error || `Export failed (${data.status || res.status})`);
-    }
-    if (data && data.ok === true && typeof data.body === "string") {
-      const mime = data.contentType || "application/octet-stream";
-      const bytes = data.encoding === "base64" ? decodeBase64ToBytes(data.body) : new TextEncoder().encode(data.body);
-      const blob = new Blob([bytes], { type: mime });
-      return {
-        filename: data.filename || `agy-ctx-bundle-${info.rootId.slice(0, 8)}.${mode}`,
-        contentType: mime,
-        blob,
-        text: data.encoding === "utf8" ? data.body : null,
-        byteLength: data.byteLength || bytes.byteLength,
-      };
-    }
-
-    // Fallback when endpoint returned raw JSON document directly
-    const rawText = JSON.stringify(data, null, compact ? 0 : 2);
-    const rawBytes = new TextEncoder().encode(rawText);
-    return {
-      filename: headerFilename || `agy-ctx-bundle-${info.rootId.slice(0, 8)}.json`,
-      contentType: "application/json; charset=utf-8",
-      blob: new Blob([rawBytes], { type: "application/json; charset=utf-8" }),
-      text: rawText,
-      byteLength: rawBytes.byteLength,
-    };
-  }
-
-  function triggerDownload(blob, filename) {
-    const url = URL.createObjectURL(blob);
-    try {
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.style.display = "none";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    } finally {
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
   }
 
   async function copyTextWithFallback(text) {
@@ -233,29 +237,71 @@
   }
 
   async function runAction(action) {
-    if (busy || !getActiveSessionInfo().sessionId) return;
+    const info = getActiveSessionInfo();
+    if (busy || !info.sessionId) return;
     busy = true;
-    setFeedback("Exporting...", "muted", 0);
+    setFeedback("muted", "Exporting...");
     syncUi();
 
     try {
-      if (action === "copy-md") {
-        const result = await requestBundle("md");
-        const mdText = result.text !== null ? result.text : await result.blob.text();
-        await copyTextWithFallback(mdText);
-        setFeedback(`Copied Markdown (${fmtKb(result.byteLength)})`, "ok", 4500);
+      const common = {
+        sessionId: info.sessionId,
+        compact: Boolean(compact),
+        noClimb: Boolean(info.isSubagent && currentNodeOnly),
+      };
+
+      if (action === "copy-md" || action === "copy-json") {
+        const mode = action === "copy-json" ? "json" : "md";
+        const data = await callBundleApi({ ...common, action: "copy", mode });
+        const text = typeof data.body === "string" ? data.body : "";
+        await copyTextWithFallback(text);
+        const label = mode === "json" ? "JSON" : "Markdown";
+        setFeedback("ok", `Copied ${label} (${fmtKb(data.byteLength || text.length)})`);
       } else {
-        const mode = action === "zip" ? "zip" : action === "json" ? "json" : "md";
-        const result = await requestBundle(mode);
-        triggerDownload(result.blob, result.filename);
-        setFeedback(`Downloaded ${result.filename} (${fmtKb(result.byteLength)})`, "ok", 5000);
+        const dirInput = byId("exportDirInput");
+        const chosenDir = (dirInput ? dirInput.value : outputDir).trim();
+        outputDir = chosenDir;
+        const mode = action === "zip" ? "zip" : action === "json" ? "json" : action === "dir" ? "dir" : "md";
+        const data = await callBundleApi({
+          ...common,
+          action: "save",
+          mode,
+          outputDir: chosenDir || undefined,
+        });
+        if (chosenDir && (!defaultDir || chosenDir !== defaultDir)) {
+          writeStoredDir(data.targetDir || chosenDir);
+        } else if (!chosenDir && data.targetDir) {
+          outputDir = data.targetDir;
+        }
+        const summary =
+          mode === "dir"
+            ? `Saved folder (${data.fileCount} files · ${fmtKb(data.bytes)})`
+            : `Saved ${data.filename} (${fmtKb(data.bytes)})`;
+        setFeedback("ok", summary, data.savedPath);
       }
     } catch (err) {
       const msg = err && err.message ? err.message : "Export failed";
-      setFeedback(msg, "err", 7000);
+      setFeedback("err", msg);
     } finally {
       busy = false;
       syncUi();
+    }
+  }
+
+  async function handleCopyPath() {
+    if (!feedback || !feedback.path) return;
+    const btn = byId("exportCopyPathBtn");
+    try {
+      await copyTextWithFallback(feedback.path);
+      if (btn) btn.textContent = "Copied!";
+      if (copyPathResetTimer) clearTimeout(copyPathResetTimer);
+      copyPathResetTimer = setTimeout(() => {
+        copyPathResetTimer = null;
+        const current = byId("exportCopyPathBtn");
+        if (current) current.textContent = "Copy Path";
+      }, 1500);
+    } catch (err) {
+      setFeedback("err", err && err.message ? err.message : "Could not copy path");
     }
   }
 
@@ -279,17 +325,32 @@
   window.BundleUI = {
     init(helpers) {
       ctx = helpers;
+      outputDir = readStoredDir();
     },
     bind() {
       const btn = byId("exportBtn");
+      const dirInput = byId("exportDirInput");
+      const resetBtn = byId("exportDirResetBtn");
       const compactInput = byId("exportCompactChk");
       const noClimbInput = byId("exportNoClimbChk");
+      const copyPathBtn = byId("exportCopyPathBtn");
       const pop = byId("exportPopover");
+
       if (btn) btn.addEventListener("click", (e) => { e.stopPropagation(); togglePopover(); });
+      if (dirInput) dirInput.addEventListener("input", (e) => { outputDir = e.target.value; syncUi(); });
+      if (resetBtn) {
+        resetBtn.addEventListener("click", () => {
+          writeStoredDir("");
+          outputDir = "";
+          ensureDefaultDir(true);
+        });
+      }
       if (compactInput) compactInput.addEventListener("change", (e) => { compact = Boolean(e.target.checked); syncUi(); });
       if (noClimbInput) noClimbInput.addEventListener("change", (e) => { currentNodeOnly = Boolean(e.target.checked); syncUi(); });
+      if (copyPathBtn) copyPathBtn.addEventListener("click", handleCopyPath);
       if (pop) {
         pop.addEventListener("click", (e) => {
+          e.stopPropagation();
           const target = e.target instanceof Element ? e.target.closest("button[data-export-action]") : null;
           if (!target) return;
           runAction(target.getAttribute("data-export-action"));

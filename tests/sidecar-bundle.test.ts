@@ -310,7 +310,7 @@ describe("sidecar /api/bundle", () => {
       "1.5.0-dev",
     );
     expect(res.ok).toBe(true);
-    if (!res.ok) return;
+    if (!res.ok || res.action === "defaultDir" || res.action === "save") return;
     expect(res.encoding).toBe("base64");
     expect(res.filename).toBe("agy-ctx-bundle-root1111.zip");
     expect(res.totalSessions).toBe(2);

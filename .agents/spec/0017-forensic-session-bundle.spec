@@ -11,11 +11,15 @@ Especificação SDD para empacotamento forense completo e portátil de uma famí
   * Motor de empacotamento forense puro (`src/core/bundle.ts`), reutilizando integralmente `src/core/` sem duplicação de regras;
   * Renderização Markdown pura (`src/core/bundle-markdown.ts`) para `00-overview.md`, dossiês individuais de sessão e arquivo único consolidado;
   * Runner CLI (`src/cli/bundle-runner.ts`), comando `agy-ctx bundle <id|prefixo>` e ajuda contextual (`src/cli/help.ts`) corrigindo `help <comando>` e `<comando> --help`.
-* **Etapa 2 (implementada neste ciclo `v1.5.0-dev`):**
-  * Backend Sidecar `src/sidecar/bundle-api.ts` reaproveitando integralmente `src/core/bundle.ts`, `src/core/bundle-markdown.ts`, `src/core/zip-writer.ts` e `src/storage/node-sqlite.ts` (zero `bun:sqlite`, zero gravação em disco);
-  * Handler HTTP padrão `handleBundleHttpRequest` (`GET /api/bundle?sessionId=...&mode=md|zip|json&compact=1&noClimb=1`) com status `200`/`400`/`404` e headers `Content-Type`, `Content-Disposition: attachment; filename="..."`, `Cache-Control: no-store`, `X-Bundle-Filename`, `X-Bundle-Root-Id` e `X-Bundle-Sessions`;
-  * Adaptador `handleBundleApiRequest` registrado via `app.api("/api/bundle", ...)` (contrato documentado de `sidecar_sdk`), mantendo compatibilidade nativa com `window.sidecar.fetch` no `AUX_PANE`;
-  * Asset `src/sidecar/bundle-ui.js` (inline em `/` e servido em `/bundle-ui.js`) com botão **`Export ▾`** na barra superior, popover fechável por `Esc`/clique fora, checkboxes `Compact (AI chat)` e `Current node only` (subagentes), downloads `.md`/`.zip`/`.json` e `Copy Markdown` com fallback `textarea` + `execCommand('copy')`.
+* **Etapa 2 (implementada e refinada neste ciclo `v1.5.0-dev`):**
+  * Backend Sidecar `src/sidecar/bundle-api.ts` + `src/sidecar/bundle-save.ts` reaproveitando integralmente `src/core/bundle.ts`, `src/core/bundle-markdown.ts`, `src/core/zip-writer.ts` e `src/storage/node-sqlite.ts` (zero `bun:sqlite`, leitura 100% *read-only* via snapshot WAL);
+  * Gravação direta multi-SO com fallback determinístico **`Downloads → Home → Temp`** (`resolveDefaultExportDir`) e **trava rígida de segurança** proibindo escrita dentro do `dataDir` protegido do Antigravity (`~/.gemini/antigravity`, `conversations/`, `brain/`, etc.);
+  * Ações suportadas em `app.api("/api/bundle", ...)` (`sidecar_sdk`):
+    * `action: "defaultDir"`: retorna `{ defaultDir, source }` para pré-preencher a UI;
+    * `action: "save"`: grava `md` | `zip` | `json` | `dir` em `outputDir` (ou padrão validado) e retorna `{ savedPath, filename, bytes, fileCount, sessions, rootSessionId, targetDir }`;
+    * `action: "copy"` (ou padrão sem `action`): retorna conteúdo em memória (`md` | `json`) sem tocar em disco;
+  * Handler HTTP padrão `handleBundleHttpRequest` (`GET /api/bundle?sessionId=...&mode=md|zip|json&compact=1&noClimb=1`) preservado para compatibilidade HTTP/testes;
+  * Asset `src/sidecar/bundle-ui.js` (inline em `/` e servido em `/bundle-ui.js`) com botão **`Export ▾`** na barra superior, popover persistente (fecha apenas via `Esc`, clique fora ou botão `Export ▾`), campo **`Save to folder`** (`localStorage` + botão `Default`), checkboxes `Compact (AI chat)` e `Current node only` (subagentes), grupo **Save to disk** (`.md`, `.zip`, `.json`, pasta descompactada), grupo **Copy to clipboard** (`Copy Markdown`, `Copy JSON`) e confirmação persistente com caminho completo + botão **`Copy Path`**.
 
 ---
 
@@ -142,4 +146,9 @@ Ao gravar em disco (`--single-file`, `--zip`, `--dir`), imprime no `stdout` um r
    * Validação binária do ZIP HTTP (`PK\x03\x04`, EOCD, round-trip com `00-overview.md`, `01-parent-*.md`, filhos e `bundle.json`, sem `manifest.json`);
    * `compact=1` (JSON minificado) e auto-climb vs `noClimb=1`;
    * Erros `400` (`sessionId` ausente / `mode` inválido) e `404` (sessão inexistente);
-   * Adaptador `handleBundleApiRequest` (`sidecar_sdk`) e presença de `bundle-ui.js` em `dist/plugin/sidecars/monitor/`.
+4. `tests/bundle-save.test.ts`:
+   * Fallback determinístico `Downloads → Home → Temp`;
+   * Gravação real em pasta temporária nos 4 modos (`md`, `zip` com round-trip `PK\x03\x04`, `json`, `dir` com `00-overview.md` + filhos + `bundle.json`);
+   * Bloqueio explícito (`403`) ao tentar gravar dentro do `dataDir` protegido do Antigravity;
+   * Erro explícito (`400`) quando `outputDir` customizado não existe;
+   * `action: "defaultDir"`, `action: "save"` e `action: "copy"` (`md` e `json`).
