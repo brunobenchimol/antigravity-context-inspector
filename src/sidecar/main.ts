@@ -4,6 +4,12 @@ import { SidecarApp } from "sidecar_sdk";
 import { analyzeTtlCurve } from "../core/ttl-curve.ts";
 import { resolveAntigravityDataDir, resolveSidecarSnapDir } from "../storage/node-sqlite.ts";
 import type { ContextBreakdownRequest, SidecarContextBreakdownResponse } from "./breakdown.ts";
+import {
+  BundleApiService,
+  handleBundleApiRequest,
+  type BundleApiRequest,
+  type SidecarBundleApiResponse,
+} from "./bundle-api.ts";
 import { SidecarService, type StateRequest } from "./cache.ts";
 import type { SessionHygieneRequest, SidecarSessionHygieneResponse } from "./hygiene.ts";
 import {
@@ -50,6 +56,7 @@ function resolveSidecarVersion(): string {
 const sidecarVersion = resolveSidecarVersion();
 const service = new SidecarService(conversationsDir, summariesDbPath, snapDir);
 const mineService = new MineApiService(conversationsDir, summariesDbPath, snapDir);
+const bundleService = new BundleApiService(conversationsDir, summariesDbPath, snapDir);
 let loggedPreloadProbe = false;
 
 const app = new SidecarApp();
@@ -65,6 +72,7 @@ app.page("/", () => {
     new URL("./refresh-controller.js", import.meta.url),
     "utf8",
   );
+  const bundleUiJs = readFileSync(new URL("./bundle-ui.js", import.meta.url), "utf8");
   const clientJs = readFileSync(new URL("./client.js", import.meta.url), "utf8");
   const versionLabel = sidecarVersion ? `v${sidecarVersion} ·` : "";
   return html
@@ -82,6 +90,7 @@ app.page("/", () => {
       '<script src="/refresh-controller.js"></script>',
       () => `<script>\n${refreshControllerJs}\n</script>`,
     )
+    .replace('<script src="/bundle-ui.js"></script>', () => `<script>\n${bundleUiJs}\n</script>`)
     .replace('<script src="/client.js"></script>', () => `<script>\n${clientJs}\n</script>`);
 });
 
@@ -102,6 +111,9 @@ app.page("/mine-ui.js", () =>
 );
 app.page("/refresh-controller.js", () =>
   readFileSync(new URL("./refresh-controller.js", import.meta.url), "utf8"),
+);
+app.page("/bundle-ui.js", () =>
+  readFileSync(new URL("./bundle-ui.js", import.meta.url), "utf8"),
 );
 app.page("/client.js", () => readFileSync(new URL("./client.js", import.meta.url), "utf8"));
 
@@ -215,6 +227,19 @@ app.api<MineApiRequest, SidecarMineResponse>("/api/mine", (data) => {
       err instanceof Error ? err.message : "Failed to compute mine report",
       Date.now(),
     );
+  }
+});
+
+app.api<BundleApiRequest, SidecarBundleApiResponse>("/api/bundle", (data) => {
+  try {
+    return handleBundleApiRequest(data, bundleService, sidecarVersion);
+  } catch (err) {
+    console.error("[agy-ctx-sidecar] /api/bundle error:", err);
+    return {
+      ok: false,
+      status: 500,
+      error: err instanceof Error ? err.message : "Failed to build session bundle",
+    };
   }
 });
 

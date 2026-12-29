@@ -11,9 +11,11 @@ Especificação SDD para empacotamento forense completo e portátil de uma famí
   * Motor de empacotamento forense puro (`src/core/bundle.ts`), reutilizando integralmente `src/core/` sem duplicação de regras;
   * Renderização Markdown pura (`src/core/bundle-markdown.ts`) para `00-overview.md`, dossiês individuais de sessão e arquivo único consolidado;
   * Runner CLI (`src/cli/bundle-runner.ts`), comando `agy-ctx bundle <id|prefixo>` e ajuda contextual (`src/cli/help.ts`) corrigindo `help <comando>` e `<comando> --help`.
-* **Etapa 2 (mesmo ciclo `v1.5.0`, após validação da Etapa 1):**
-  * Endpoint Sidecar `GET /api/bundle` reaproveitando `src/core/bundle.ts`, `src/core/bundle-markdown.ts` e `src/core/zip-writer.ts`;
-  * Botão `Export ▾` na UI AUX_PANE do Sidecar.
+* **Etapa 2 (implementada neste ciclo `v1.5.0-dev`):**
+  * Backend Sidecar `src/sidecar/bundle-api.ts` reaproveitando integralmente `src/core/bundle.ts`, `src/core/bundle-markdown.ts`, `src/core/zip-writer.ts` e `src/storage/node-sqlite.ts` (zero `bun:sqlite`, zero gravação em disco);
+  * Handler HTTP padrão `handleBundleHttpRequest` (`GET /api/bundle?sessionId=...&mode=md|zip|json&compact=1&noClimb=1`) com status `200`/`400`/`404` e headers `Content-Type`, `Content-Disposition: attachment; filename="..."`, `Cache-Control: no-store`, `X-Bundle-Filename`, `X-Bundle-Root-Id` e `X-Bundle-Sessions`;
+  * Adaptador `handleBundleApiRequest` registrado via `app.api("/api/bundle", ...)` (contrato documentado de `sidecar_sdk`), mantendo compatibilidade nativa com `window.sidecar.fetch` no `AUX_PANE`;
+  * Asset `src/sidecar/bundle-ui.js` (inline em `/` e servido em `/bundle-ui.js`) com botão **`Export ▾`** na barra superior, popover fechável por `Esc`/clique fora, checkboxes `Compact (AI chat)` e `Current node only` (subagentes), downloads `.md`/`.zip`/`.json` e `Copy Markdown` com fallback `textarea` + `execCommand('copy')`.
 
 ---
 
@@ -135,4 +137,9 @@ Ao gravar em disco (`--single-file`, `--zip`, `--dir`), imprime no `stdout` um r
    * Subagentes homônimos com slugs determinísticos preservando sufixo e ordem cronológica;
    * Presença obrigatória de `00-overview.md`, `01-parent-*.md`, `02-sub-*.md` e `bundle.json` (e ausência de `manifest.json`) em `--dir` e `--zip`;
    * Modo completo vs `--compact` (JSON minificado + omissão apenas de turnos triviais `NORMAL` preservando anomalias);
-   * Help principal e contextual (`help`, `help inspect`, `help bundle`, `bundle --help`).
+3. `tests/sidecar-bundle.test.ts`:
+   * `GET /api/bundle` (`handleBundleHttpRequest`) nos 3 modos (`md`, `zip`, `json`), verificando `200`, `Content-Type`, `Content-Disposition`, `Cache-Control: no-store` e `X-Bundle-*`;
+   * Validação binária do ZIP HTTP (`PK\x03\x04`, EOCD, round-trip com `00-overview.md`, `01-parent-*.md`, filhos e `bundle.json`, sem `manifest.json`);
+   * `compact=1` (JSON minificado) e auto-climb vs `noClimb=1`;
+   * Erros `400` (`sessionId` ausente / `mode` inválido) e `404` (sessão inexistente);
+   * Adaptador `handleBundleApiRequest` (`sidecar_sdk`) e presença de `bundle-ui.js` em `dist/plugin/sidecars/monitor/`.

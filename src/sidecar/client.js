@@ -107,6 +107,7 @@ const breakdownUi = window.ContextBreakdownUI || null;
 const hygieneUi = window.SessionHygieneUI || null;
 const subagentsUi = window.SubagentTreeUI || null;
 const mineUi = window.MineUI || null;
+const bundleUi = window.BundleUI || null;
 
 const uiHelpers = {
   getFetcher: () => (window.sidecar && window.sidecar.fetch) || window.fetch,
@@ -122,7 +123,7 @@ const uiHelpers = {
   getActiveSessionTaskTitle: () => (lastState && lastState.taskTitle ? lastState.taskTitle : ""),
   onLoadingChange: () => { if (refreshController) refreshController.sync(); },
 };
-for (const ui of [breakdownUi, hygieneUi, subagentsUi, mineUi]) { if (ui) { ui.init(uiHelpers); ui.bind(); } }
+for (const ui of [breakdownUi, hygieneUi, subagentsUi, mineUi, bundleUi]) { if (ui) { ui.init(uiHelpers); ui.bind(); } }
 if (window.RefreshController) {
   refreshController = window.RefreshController.create({
     getActiveTab: () => activeTab, isTtlLoading: () => ttlLoading,
@@ -350,6 +351,7 @@ function render() {
   } else { wsBar.classList.add("hidden"); }
   if (subagentsUi) subagentsUi.onState(lastState, activeTab);
   if (mineUi) mineUi.syncActiveSession();
+  if (bundleUi) bundleUi.onState(lastState);
   el("emptyBox").classList.toggle("hidden", isStandalone || !!s);
   el("viewLive").classList.toggle("hidden", isStandalone || !s || activeTab !== "live");
   el("viewTurns").classList.toggle("hidden", isStandalone || !s || activeTab !== "turns");

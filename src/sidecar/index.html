@@ -160,6 +160,22 @@
     .mine-link-btn { padding: 1px 7px; font-size: 10.5px; border-color: color-mix(in srgb, var(--ci-accent) 42%, transparent); color: color-mix(in srgb, var(--ci-accent) 82%, var(--ci-fg) 18%); background: color-mix(in srgb, var(--ci-accent) 10%, transparent); }
     .mine-link-btn:hover { background: color-mix(in srgb, var(--ci-accent) 18%, transparent); }
     .mine-sess-cell { white-space: normal; line-height: 1.25; overflow-wrap: anywhere; }
+    .export-wrap { position: relative; display: inline-flex; align-items: center; }
+    .export-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap; border-radius: 6px; border: 1px solid var(--ci-border); background: var(--ci-panel); color: var(--ci-fg); }
+    .export-btn:hover:not(:disabled) { background: var(--ci-hover); border-color: color-mix(in srgb, var(--ci-fg) 28%, transparent); }
+    .export-popover { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 252px; padding: 10px; border-radius: 8px; border: 1px solid var(--ci-border); background: var(--ci-panel); box-shadow: 0 8px 24px color-mix(in srgb, #000 32%, transparent); display: flex; flex-direction: column; gap: 7px; font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 11.5px; color: var(--ci-fg); }
+    .export-scope { font-size: 10.5px; font-weight: 600; color: var(--ci-muted); padding-bottom: 5px; border-bottom: 1px solid var(--ci-border); }
+    .export-opts { display: flex; flex-direction: column; gap: 4px; padding-bottom: 5px; border-bottom: 1px solid var(--ci-border); }
+    .export-opt { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ci-fg); cursor: pointer; user-select: none; }
+    .export-opt input { margin: 0; accent-color: var(--ci-accent); }
+    .export-actions { display: flex; flex-direction: column; gap: 4px; }
+    .export-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; padding: 5px 8px; font-size: 11.5px; font-weight: 500; border-radius: 6px; border: 1px solid var(--ci-border); background: color-mix(in srgb, var(--ci-fg) 3%, transparent); color: var(--ci-fg); }
+    .export-item:hover:not(:disabled) { background: var(--ci-hover); border-color: color-mix(in srgb, var(--ci-accent) 45%, transparent); }
+    .export-item-tag { font-size: 10px; color: var(--ci-muted); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .export-feedback { font-size: 10.5px; line-height: 1.3; padding: 4px 6px; border-radius: 5px; border: 1px solid var(--ci-border); background: color-mix(in srgb, var(--ci-fg) 4%, transparent); overflow-wrap: anywhere; }
+    .export-feedback.is-ok { color: var(--ci-ok); border-color: color-mix(in srgb, var(--ci-ok) 35%, transparent); }
+    .export-feedback.is-err { color: var(--ci-danger); border-color: color-mix(in srgb, var(--ci-danger) 40%, transparent); }
+    .export-feedback.is-muted { color: var(--ci-muted); }
     .hidden { display: none; }
   </style>
 </head>
@@ -174,6 +190,23 @@
     <div class="row muted mono" style="gap:6px;font-size:11px;flex-shrink:0;">
       <button id="globalRefreshBtn" type="button" class="refresh-btn" title="Refresh active view and open accordions"><span class="refresh-dot" aria-hidden="true"></span><span id="globalRefreshLabel">↻ Refresh</span></button>
       <button id="autoRefreshToggle" type="button" class="auto-toggle is-on" aria-pressed="true" title="Auto-refresh open panels 30s after updates"><span class="auto-dot" aria-hidden="true"></span><span>Auto</span></button>
+      <div id="exportWrap" class="export-wrap">
+        <button id="exportBtn" type="button" class="export-btn" disabled aria-expanded="false" aria-haspopup="menu" title="Export forensic session bundle"><span id="exportBtnLabel">Export ▾</span></button>
+        <div id="exportPopover" class="export-popover hidden" role="menu" aria-label="Export session bundle">
+          <div id="exportScope" class="export-scope mono">No active session</div>
+          <div class="export-opts">
+            <label class="export-opt" title="Minify JSON and omit trivial NORMAL turns while preserving anomalies"><input id="exportCompactChk" type="checkbox" /><span>Compact (AI chat)</span></label>
+            <label id="exportNoClimbWrap" class="export-opt hidden" title="Export only the focused subagent instead of climbing to the root parent"><input id="exportNoClimbChk" type="checkbox" /><span>Current node only</span></label>
+          </div>
+          <div class="export-actions">
+            <button type="button" class="export-item" data-export-action="md" role="menuitem"><span>Download Markdown</span><span class="export-item-tag">.md</span></button>
+            <button type="button" class="export-item" data-export-action="zip" role="menuitem"><span>Download Complete Pack</span><span class="export-item-tag">.zip</span></button>
+            <button type="button" class="export-item" data-export-action="json" role="menuitem"><span>Download JSON</span><span class="export-item-tag">.json</span></button>
+            <button type="button" class="export-item" data-export-action="copy-md" role="menuitem"><span>Copy Markdown</span><span class="export-item-tag">clipboard</span></button>
+          </div>
+          <div id="exportFeedback" class="export-feedback hidden" role="status" aria-live="polite"></div>
+        </div>
+      </div>
       <span id="appVersion" title="Plugin version"><!--__APP_VERSION__--></span>
       <span id="statusDot" title="Last telemetry poll timestamp">...</span>
     </div>
@@ -401,6 +434,7 @@
   <script src="/mine-render.js"></script>
   <script src="/mine-ui.js"></script>
   <script src="/refresh-controller.js"></script>
+  <script src="/bundle-ui.js"></script>
   <script src="/client.js"></script>
 </body>
 </html>
