@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
@@ -322,9 +322,15 @@ describe("sidecar /api/bundle", () => {
     expect(entries.has("manifest.json")).toBe(false);
   });
 
-  it("ships bundle-ui.js inside dist/plugin/sidecars/monitor", () => {
-    const uiPath = join(process.cwd(), "dist", "plugin", "sidecars", "monitor", "bundle-ui.js");
-    expect(existsSync(uiPath)).toBe(true);
+  it("includes bundle-ui.js source and registers it in SIDECAR_UI_FILES", () => {
+    const srcUiPath = join(process.cwd(), "src", "sidecar", "bundle-ui.js");
+    expect(existsSync(srcUiPath)).toBe(true);
+
+    const installerPath = join(process.cwd(), "scripts", "install-plugin.ts");
+    const installerSrc = readFileSync(installerPath, "utf8");
+    const uiFilesMatch = installerSrc.match(/const\s+SIDECAR_UI_FILES\s*=\s*\[([\s\S]*?)\]/);
+    expect(uiFilesMatch?.[1]).toBeDefined();
+    expect(uiFilesMatch?.[1]).toMatch(/"bundle-ui\.js"/);
   });
 
   it("handles defaultDir without sessionId and resolves blank outputDir on save", () => {
