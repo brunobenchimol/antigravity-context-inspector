@@ -15,7 +15,7 @@ Comandos:
                                                   Curva empírica de TTL do Prompt Cache
   mine [--sessions <id1,id2>] [--with-subagents] [--expand-inline-scripts] [--workspace <all|nome>] [--min-turns 5] [--days <N>] [--baseline-t0 <N>] [--domain-path <substr>]
                                                   Mineração empírica de padrões de uso (use help mine)
-  watch [--interval 10] [--limit 5] [--workspace <filtro>] [--sessions <id1,id2>] [--once]
+  watch [--interval 10] [--limit 5] [--max-idle 60] [--workspace <filtro>] [--sessions <id1,id2>] [--include-subagents] [--once]
                                                   Radar ao vivo multi-sessão no terminal
   doctor                                          Diagnostica instalações e bancos locais detectados
   help [comando]                                  Exibe ajuda geral ou contextual de um comando
@@ -164,8 +164,10 @@ Radar ao vivo multi-sessão no terminal (somente leitura via snapshot WAL).
 Opções:
   --interval <seg>           Intervalo de atualização em segundos (padrão: 10)
   --limit <N>                Máximo de sessões exibidas (padrão: 5)
+  --max-idle <min>           Oculta sessões ociosas acima de N minutos (padrão: 60; 0 desativa)
   --workspace <filtro>       Filtro case-insensitive por workspace
   --sessions <id1,id2,...>   Monitora IDs/prefixos específicos
+  --include-subagents        Inclui subtrajetórias com parentConversationId
   --once                     Executa uma única varredura e encerra
   --data-dir <caminho>       Sobrescreve o diretório ~/.gemini/antigravity
   -h, --help                 Exibe esta ajuda`;
@@ -176,6 +178,7 @@ Diagnostica candidatos de instalação do Antigravity, presença de
 conversation_summaries.db e quantidade de sessões .db legíveis.
 
 Opções:
+  --format md|json           Formato de saída (padrão: md)
   --data-dir <caminho>       Sobrescreve o diretório ~/.gemini/antigravity
   -h, --help                 Exibe esta ajuda`;
     default:

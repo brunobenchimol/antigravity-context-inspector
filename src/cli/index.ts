@@ -233,19 +233,52 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "doctor") {
-  const probes = probeAntigravityCandidates(flags.dataDir);
-  console.log("| Origem | Caminho | summaries.db | Sessões (.db) |");
-  console.log("| :--- | :--- | :---: | ---: |");
-  for (const p of probes) {
-    console.log(
-      `| ${p.source} | \`${p.rootDir}\` | ${p.hasSummariesDb ? "sim" : "não"} | ${p.conversationDbCount} |`,
-    );
+    const probes = probeAntigravityCandidates(flags.dataDir);
+    let chosenRoot: string | null = null;
+    let summaryCount = 0;
+    let errorMsg: string | undefined;
+    try {
+      const chosen = discoverAntigravityPaths(flags.dataDir);
+      const { sessions } = loadSessionSummaries(chosen.summariesDb);
+      chosenRoot = chosen.rootDir;
+      summaryCount = sessions.length;
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : String(err);
+      process.exitCode = 1;
+    }
+
+    if (flags.format === "json") {
+      console.log(
+        JSON.stringify(
+          {
+            candidates: probes,
+            selected: chosenRoot,
+            summaryCount,
+            ...(errorMsg ? { error: errorMsg } : {}),
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+
+    console.log("| Origem | Caminho | summaries.db | Sessões (.db) |");
+    console.log("| :--- | :--- | :---: | ---: |");
+    for (const p of probes) {
+      console.log(
+        `| ${p.source} | \`${p.rootDir}\` | ${p.hasSummariesDb ? "sim" : "não"} | ${p.conversationDbCount} |`,
+      );
+    }
+    if (chosenRoot) {
+      console.log(
+        `\nSelecionado: \`${chosenRoot}\` (${summaryCount} resumos em conversation_summaries.db)`,
+      );
+    } else if (errorMsg) {
+      console.error(`\n${errorMsg}`);
+    }
+    return;
   }
-  const chosen = discoverAntigravityPaths(flags.dataDir);
-  const { sessions } = loadSessionSummaries(chosen.summariesDb);
-  console.log(`\nSelecionado: \`${chosen.rootDir}\` (${sessions.length} resumos em conversation_summaries.db)`);
-  return;
-}
 
   const paths = discoverAntigravityPaths(flags.dataDir);
   const { sessions } = loadSessionSummaries(paths.summariesDb);
