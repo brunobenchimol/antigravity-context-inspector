@@ -21,7 +21,7 @@
     "mcp tools": "var(--ci-fix-mcp)",
   };
 
-  const DEFAULT_CONTEXT_LIMIT = Number(window.__DEFAULT_CONTEXT_LIMIT__) || 1_000_000;
+  const DEFAULT_CONTEXT_LIMIT = Number(window.__DEFAULT_CONTEXT_LIMIT__) || 512_000;
 
   let ctx = null;
   let activeSessionId = "";

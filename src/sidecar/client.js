@@ -289,7 +289,7 @@ function render() {
   if (hygieneUi) hygieneUi.onSessionState(s, { preserveOpen: lastSameFamily });
 
   const z = zoneStyle(lastState.zone);
-  const defaultLimit = Number(window.__DEFAULT_CONTEXT_LIMIT__) || 1_000_000;
+  const defaultLimit = Number(window.__DEFAULT_CONTEXT_LIMIT__) || 512_000;
   const ratio = Math.min(1, lastState.currentContextTokens / (lastState.contextLimit || defaultLimit));
   const shortId = s.conversationId.slice(0, 8);
   const label = window.MineRender && typeof window.MineRender.cleanSessionLabel === "function"

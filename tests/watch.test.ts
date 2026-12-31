@@ -370,8 +370,8 @@ describe("watch formatting & zone alignment", () => {
 
     const activeCells = formatWatchRowCells(rowActive);
     expect(activeCells[0]).toBe("12345678");
-    expect(rowActive.metrics.contextLimit).toBe(1_000_000);
-    expect(activeCells[3]).toContain("22.0%");
+    expect(rowActive.metrics.contextLimit).toBe(512_000);
+    expect(activeCells[3]).toContain("43.0%");
     expect(activeCells[3]).toContain("LONG-CTX >=200k");
     expect(activeCells[4]).toBe("04:15");
     expect(activeCells[5]).toBe("62.5% / 90.9%");

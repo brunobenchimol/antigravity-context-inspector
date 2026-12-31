@@ -296,11 +296,11 @@ describe("SidecarService on-demand getContextBreakdown", () => {
 
     const service = new SidecarService(convDir, summariesPath, snapDir);
 
-    // Populate 1..10 (omitting contextLimitTokens exercises DEFAULT_CONTEXT_LIMIT = 1_000_000)
+    // Populate 1..10 (omitting contextLimitTokens exercises DEFAULT_CONTEXT_LIMIT = 512_000)
     for (let i = 1; i <= MAX_BREAKDOWN_CACHE_ENTRIES; i++) {
       const res = service.getContextBreakdown({ conversationId: `lru-${i}` }, nowMs);
       expect(res.breakdown?.source).toBe("steps-fallback");
-      expect(res.breakdown?.headroom.contextLimit).toBe(1_000_000);
+      expect(res.breakdown?.headroom.contextLimit).toBe(512_000);
       expect(res.cached).toBe(false);
     }
     // Touch lru-1 to make it MRU; lru-2 becomes LRU

@@ -229,7 +229,7 @@ describe("SidecarService WAL cache, activeSessions & ttl-curve", () => {
     expect(top.title).toBe("Active 1");
     expect(top.modelLabel).toBe("Gemini 4 Hydrogen");
     expect(top.currentContextTokens).toBe(100_000);
-    expect(top.contextLimit).toBe(1_000_000);
+    expect(top.contextLimit).toBe(512_000);
     expect(top.zone).toBe("SAUDAVEL");
     expect(top.turnCount).toBe(1);
     expect(top.cacheHitRatio).toBeCloseTo(0.8, 5);

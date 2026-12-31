@@ -244,7 +244,7 @@ describe("context-breakdown engine", () => {
 
     // Headroom
     expect(result.headroom.contextLimit).toBe(DEFAULT_CONTEXT_LIMIT);
-    expect(result.headroom.contextLimit).toBe(1_000_000);
+    expect(result.headroom.contextLimit).toBe(512_000);
     expect(result.headroom.to200kTokens).toBe(200_000 - 20_037);
     expect(result.headroom.over200k).toBe(false);
 
