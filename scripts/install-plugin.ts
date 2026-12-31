@@ -15,6 +15,7 @@ const SIDECAR_UI_FILES = [
   "mine-ui.js",
   "refresh-controller.js",
   "bundle-ui.js",
+  "ttl-curve-ui.js",
   "client.js",
 ] as const;
 

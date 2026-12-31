@@ -59,10 +59,6 @@ let activeRootId = "";
 let lastSameFamily = false;
 let lastState = null;
 let pollSeq = 0;
-let ttlLoaded = false;
-let ttlLoading = false;
-let ttlData = null;
-let ttlError = "";
 let refreshController = null;
 
 function collapseAllAccordions() {
@@ -78,7 +74,7 @@ function setTab(tab, opts) {
   el("tabTtl").classList.toggle("active", tab === "ttl");
   render();
   if (refreshController) refreshController.sync();
-  if (tab === "ttl" && !ttlLoaded && !ttlLoading) fetchTtlCurve(false);
+  if (tab === "ttl" && ttlCurveUi) ttlCurveUi.onTabActivated();
   if (tab === "mine" && mineUi && !(opts && opts.skipAutoLoad)) mineUi.onTabActivated({ fromTab: prevTab });
 }
 
@@ -108,6 +104,7 @@ const hygieneUi = window.SessionHygieneUI || null;
 const subagentsUi = window.SubagentTreeUI || null;
 const mineUi = window.MineUI || null;
 const bundleUi = window.BundleUI || null;
+const ttlCurveUi = window.TtlCurveUI || null;
 
 const uiHelpers = {
   getFetcher: () => (window.sidecar && window.sidecar.fetch) || window.fetch,
@@ -123,12 +120,12 @@ const uiHelpers = {
   getActiveSessionTaskTitle: () => (lastState && lastState.taskTitle ? lastState.taskTitle : ""),
   onLoadingChange: () => { if (refreshController) refreshController.sync(); },
 };
-for (const ui of [breakdownUi, hygieneUi, subagentsUi, mineUi, bundleUi]) { if (ui) { ui.init(uiHelpers); ui.bind(); } }
+for (const ui of [breakdownUi, hygieneUi, subagentsUi, mineUi, bundleUi, ttlCurveUi]) { if (ui) { ui.init(uiHelpers); ui.bind(); } }
 if (window.RefreshController) {
   refreshController = window.RefreshController.create({
-    getActiveTab: () => activeTab, isTtlLoading: () => ttlLoading,
+    getActiveTab: () => activeTab, isTtlLoading: () => Boolean(ttlCurveUi && ttlCurveUi.isLoading()),
     isMineLoading: () => Boolean(mineUi && mineUi.isLoading()),
-    pollState, fetchTtlCurve,
+    pollState, fetchTtlCurve: (force) => (ttlCurveUi ? ttlCurveUi.fetch(force) : Promise.resolve()),
     refreshMine: (force) => (mineUi ? mineUi.refresh(force) : Promise.resolve()),
     getPanels: () => ({ breakdown: breakdownUi, hygiene: hygieneUi, subagents: subagentsUi }),
     getLastState: () => lastState,
@@ -141,8 +138,6 @@ el("sessionSelect").addEventListener("change", (e) => {
   collapseAllAccordions();
   pollState();
 });
-el("ttlModelFilter").addEventListener("change", () => fetchTtlCurve(false));
-el("ttlWsFilter").addEventListener("change", () => fetchTtlCurve(false));
 
 el("activeBody").addEventListener("click", (e) => {
   const row = e.target instanceof Element ? e.target.closest("tr[data-id]") : null;
@@ -257,84 +252,6 @@ function renderActiveSessions(activeSessions, selectedId) {
     .join("");
 }
 
-function renderStratumRows(stratum) {
-  if (!stratum || !stratum.buckets) return '<tr><td colspan="4" class="muted">No data</td></tr>';
-  return stratum.buckets.map((b) => {
-    const tag = b.lowSample ? `<span class="low-tag${b.transitions === 0 ? " zero" : ""}">[low sample]</span>` : "";
-    const hit = b.transitions > 0 ? fmtPct(b.hitRate) : "-";
-    const med = b.transitions > 0 ? fmtPct(b.medianRetention) : "-";
-    const tip = `Range: ${b.rangeLabel} | Sessions: ${b.uniqueSessions} | Hits: ${b.hits} | Partial: ${b.partials} | Miss: ${b.misses}`;
-    return `<tr title="${esc(tip)}"><td>${esc(b.bucket)}</td><td>${fmt(b.transitions)}${tag}</td><td class="r">${hit}</td><td class="r">${med}</td></tr>`;
-  }).join("");
-}
-
-function syncFilterOptions(selectEl, items, allLabel) {
-  const prev = selectEl.value || "ALL";
-  selectEl.innerHTML = "";
-  const allOpt = document.createElement("option");
-  allOpt.value = "ALL";
-  allOpt.textContent = allLabel;
-  selectEl.appendChild(allOpt);
-  for (const item of items || []) {
-    const opt = document.createElement("option");
-    opt.value = item;
-    opt.title = item;
-    const parts = item.split("/").filter(Boolean);
-    opt.textContent = item.includes("/") && parts.length > 2 ? `.../${parts.slice(-2).join("/")}` : item;
-    selectEl.appendChild(opt);
-  }
-  selectEl.value = Array.from(selectEl.options).some((o) => o.value === prev) ? prev : "ALL";
-}
-
-function renderTtlCurve() {
-  if (refreshController) refreshController.sync();
-  if (ttlLoading) {
-    el("ttlSummary").textContent = "Scanning conversations via WAL snapshot...";
-    return;
-  }
-  if (ttlError) {
-    el("ttlSummary").textContent = `Error loading TTL curve: ${ttlError}`;
-    return;
-  }
-  if (!ttlData || !ttlData.report) return;
-  const r = ttlData.report;
-  const ex = r.excludedCounts;
-  const skippedText = ttlData.skippedErrors > 0 ? ` | Skipped: ${ttlData.skippedErrors}` : "";
-  el("ttlSummary").textContent = `Transitions: ${fmt(r.totalTransitions)} | Sessions: ${r.sessionsWithTransitions}/${r.scannedSessions}${skippedText} | ${new Date(ttlData.computedAtMs).toLocaleTimeString()}`;
-  el("ttlSummary").title = `Excluded — Switch: ${ex.modelSwitch}, Model filter: ${ex.modelFilterMismatch}, <10k prefix: ${ex.belowMinPrevTokens}, Compaction/trunc: ${ex.compactionOrTruncation}, Invalid gap: ${ex.invalidGap}`;
-  el("ttlUnderMeta").textContent = `${fmt(r.under200k.totalTransitions)} trans · ${r.under200k.uniqueSessions} sess`;
-  el("ttlOverMeta").textContent = `${fmt(r.atOrAbove200k.totalTransitions)} trans · ${r.atOrAbove200k.uniqueSessions} sess`;
-  el("ttlUnderBody").innerHTML = renderStratumRows(r.under200k);
-  el("ttlOverBody").innerHTML = renderStratumRows(r.atOrAbove200k);
-}
-
-async function fetchTtlCurve(forceRefresh) {
-  if (ttlLoading) return;
-  ttlLoading = true;
-  ttlError = "";
-  renderTtlCurve();
-  try {
-    const sc = window.sidecar;
-    const fetcher = sc && sc.fetch ? sc.fetch : window.fetch;
-    const modelFilter = el("ttlModelFilter").value;
-    const workspaceFilter = el("ttlWsFilter").value;
-    const res = await fetcher("/api/ttl-curve", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ modelFilter: modelFilter && modelFilter !== "ALL" ? modelFilter : undefined, workspaceFilter: workspaceFilter && workspaceFilter !== "ALL" ? workspaceFilter : undefined, forceRefresh: Boolean(forceRefresh) }),
-    });
-    ttlData = await res.json();
-    ttlLoaded = true;
-    syncFilterOptions(el("ttlModelFilter"), ttlData.models, "All Models");
-    syncFilterOptions(el("ttlWsFilter"), ttlData.workspaces, "All Workspaces");
-  } catch (err) {
-    ttlError = err && err.message ? err.message : "request failed";
-  } finally {
-    ttlLoading = false;
-    renderTtlCurve();
-  }
-}
-
 function render() {
   const isTtl = activeTab === "ttl";
   const isMine = activeTab === "mine";
@@ -358,7 +275,7 @@ function render() {
   el("viewMine").classList.toggle("hidden", !isMine);
   el("viewTtl").classList.toggle("hidden", !isTtl);
   if (isTtl) {
-    renderTtlCurve();
+    if (ttlCurveUi) ttlCurveUi.render();
     return;
   }
   if (isMine) return;

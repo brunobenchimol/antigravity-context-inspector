@@ -77,6 +77,7 @@ app.page("/", () => {
     "utf8",
   );
   const bundleUiJs = readFileSync(new URL("./bundle-ui.js", import.meta.url), "utf8");
+  const ttlCurveUiJs = readFileSync(new URL("./ttl-curve-ui.js", import.meta.url), "utf8");
   const clientJs = readFileSync(new URL("./client.js", import.meta.url), "utf8");
   const versionLabel = sidecarVersion ? `v${sidecarVersion} ·` : "";
   let preloadedExportDir = "";
@@ -106,6 +107,7 @@ app.page("/", () => {
       () => `<script>\n${refreshControllerJs}\n</script>`,
     )
     .replace('<script src="/bundle-ui.js"></script>', () => `<script>\n${bundleUiJs}\n</script>`)
+    .replace('<script src="/ttl-curve-ui.js"></script>', () => `<script>\n${ttlCurveUiJs}\n</script>`)
     .replace('<script src="/client.js"></script>', () => `<script>\n${clientJs}\n</script>`);
 });
 
@@ -129,6 +131,9 @@ app.page("/refresh-controller.js", () =>
 );
 app.page("/bundle-ui.js", () =>
   readFileSync(new URL("./bundle-ui.js", import.meta.url), "utf8"),
+);
+app.page("/ttl-curve-ui.js", () =>
+  readFileSync(new URL("./ttl-curve-ui.js", import.meta.url), "utf8"),
 );
 app.page("/client.js", () => readFileSync(new URL("./client.js", import.meta.url), "utf8"));
 
