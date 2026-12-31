@@ -38,8 +38,11 @@ import {
   type SidecarSessionHygieneResponse,
 } from "./hygiene.ts";
 import {
-  ACTIVE_SESSION_WINDOW_MS,
-  MAX_ACTIVE_SESSIONS,
+  buildActiveSessionsList,
+  buildFailedSessionEntry,
+  type CachedSidecarSession,
+} from "./cache-helpers.ts";
+import {
   buildChildCountsByParent,
   buildEmptyStateResponse,
   collectTtlCurveFilterOptions,
@@ -91,21 +94,6 @@ export interface SidecarServiceDeps {
 interface CachedSummaries {
   signature: string;
   hints: Map<string, SummaryHint>;
-}
-
-interface CachedSidecarSession {
-  conversationId: string;
-  signature: string;
-  fileMtimeMs: number;
-  analysis: SessionAnalysis | null;
-  loadError: boolean;
-  contextLimit: number;
-  lastActivityMs: number;
-  toolTargets: string[];
-  workspaceRoot: string | null;
-  hintWorkspacesKey: string;
-  subagentType: string | null;
-  taskTitle: string | null;
 }
 
 export class SidecarService {
@@ -192,20 +180,7 @@ export class SidecarService {
     hintWorkspacesKey: string,
     loadError: boolean,
   ): CachedSidecarSession {
-    return {
-      conversationId,
-      signature: sig.signature,
-      fileMtimeMs: sig.fileMtimeMs,
-      analysis: null,
-      loadError,
-      contextLimit: DEFAULT_CONTEXT_LIMIT,
-      lastActivityMs: sig.fileMtimeMs,
-      toolTargets: [],
-      workspaceRoot: null,
-      hintWorkspacesKey,
-      subagentType: null,
-      taskTitle: null,
-    };
+    return buildFailedSessionEntry(conversationId, sig, hintWorkspacesKey, loadError);
   }
 
   private loadOrReuseSession(
@@ -316,57 +291,14 @@ export class SidecarService {
     chosenLoaded: CachedSidecarSession | null,
     nowMs: number,
   ): ActiveSessionSummary[] {
-    const inspected = new Map<string, CachedSidecarSession>();
-
-    for (const entry of recentDbs) {
-      const withinWindow = nowMs - entry.mtimeMs <= ACTIVE_SESSION_WINDOW_MS;
-      if (!withinWindow && !this.sessionCache.has(entry.conversationId)) continue;
-
-      const loaded = this.loadOrReuseSession(entry.conversationId, hints, {
-        signature: entry.signature,
-        fileMtimeMs: entry.mtimeMs,
-      });
-      if (loaded) inspected.set(entry.conversationId, loaded);
-    }
-
-    if (
-      chosenLoaded &&
-      !inspected.has(chosenLoaded.conversationId) &&
-      !hints.get(chosenLoaded.conversationId)?.parentConversationId
-    ) {
-      inspected.set(chosenLoaded.conversationId, chosenLoaded);
-    }
-
-    const active: ActiveSessionSummary[] = [];
-    for (const item of inspected.values()) {
-      if (!item.analysis || item.analysis.turnCount === 0) continue;
-      const metrics = computeLiveSessionMetrics({
-        analysis: item.analysis,
-        contextLimit: item.contextLimit,
-        lastActivityMs: item.lastActivityMs,
-        nowMs,
-      });
-      if (metrics.idleMs > ACTIVE_SESSION_WINDOW_MS) continue;
-
-      active.push({
-        conversationId: item.conversationId,
-        title: hints.get(item.conversationId)?.title || item.analysis.title,
-        modelLabel: metrics.activeModel,
-        currentContextTokens: metrics.currentContextTokens,
-        contextLimit: metrics.contextLimit,
-        zone: metrics.zone,
-        lastActivityMs: metrics.lastActivityMs,
-        ttlRemainingMs: metrics.ttlRemainingMs,
-        idleMs: metrics.idleMs,
-        cacheHitRatio: metrics.globalCacheHitRatio,
-        lastTurnCacheRatio: metrics.lastTurnCacheHitRatio,
-        turnCount: metrics.turnCount,
-      });
-    }
-
-    return active
-      .sort((a, b) => b.lastActivityMs - a.lastActivityMs)
-      .slice(0, MAX_ACTIVE_SESSIONS);
+    return buildActiveSessionsList({
+      recentDbs,
+      hints,
+      chosenLoaded,
+      cachedIds: new Set(this.sessionCache.keys()),
+      loadSession: (conversationId, h, knownSig) => this.loadOrReuseSession(conversationId, h, knownSig),
+      nowMs,
+    });
   }
 
   getState(req: StateRequest = {}, nowMs = Date.now()): SidecarStateResponse {

@@ -15,7 +15,11 @@ import {
   type SessionSummary,
   type SummaryHint,
 } from "../storage/node-sqlite.ts";
-import { decodeSessionWithBreakdown } from "./breakdown.ts";
+import {
+  decodeMineSessionInput,
+  findConversationDbByIdOrPrefix,
+  toSessionSummary,
+} from "./session-decode.ts";
 import { cleanDisplayPath, findHintByIdOrPrefix } from "./state.ts";
 
 export const MAX_MINE_CACHE_ENTRIES = 8;
@@ -102,23 +106,6 @@ export function formatMineSessionTitle(
   return resolveSubagentDisplayLabel({ conversationId, title, taskTitle, agentName: agentLabel });
 }
 
-function toSessionSummary(conversationId: string, mtimeMs: number, hint: SummaryHint | null | undefined): SessionSummary {
-  const isoFallback = mtimeMs > 0 ? new Date(mtimeMs).toISOString() : "";
-  if (!hint) {
-    return { conversationId, title: conversationId.slice(0, 8), stepCount: 0, lastModifiedTime: isoFallback, workspaceUris: [], parentConversationId: "" };
-  }
-  return {
-    conversationId: hint.conversationId,
-    title: hint.title || hint.conversationId.slice(0, 8),
-    stepCount: hint.stepCount ?? 0,
-    lastModifiedTime: hint.lastModifiedTime || isoFallback,
-    workspaceUris: hint.workspaces,
-    parentConversationId: hint.parentConversationId ?? "",
-    ...(hint.agentName ? { agentName: hint.agentName } : {}),
-    ...(hint.taskTitle ? { taskTitle: hint.taskTitle } : {}),
-  };
-}
-
 function matchesWorkspaceHint(workspaceUris: string[], workspaceFilter: string): boolean {
   const needle = workspaceFilter.trim().toLowerCase();
   if (!needle || needle === "all") return true;
@@ -140,21 +127,6 @@ function collectWindowWorkspaces(summaries: readonly SessionSummary[]): string[]
   const sorted = [...map.values()].sort((a, b) => a.localeCompare(b));
   if (hasNoWorkspace) sorted.push("NO_WORKSPACE");
   return sorted;
-}
-
-function decodeMineSessionInput(summary: SessionSummary, raw: LiveConversationRaw): MineSessionInput {
-  const parsedTs = summary.lastModifiedTime ? Date.parse(summary.lastModifiedTime) : NaN;
-  const { analysis, toolSteps, breakdown, subagentType, taskTitle } = decodeSessionWithBreakdown(
-    summary.conversationId, raw, Number.isFinite(parsedTs) ? parsedTs : raw.fileMtimeMs, summary.title,
-  );
-  return {
-    summary, analysis, toolSteps, contextBreakdown: breakdown,
-    startedAtMs: raw.stepWindowStats?.startedAtMs ?? null,
-    endedAtMs: raw.stepWindowStats?.endedAtMs ?? null,
-    stepErrorCount: raw.stepWindowStats?.stepErrorCount ?? 0,
-    subagentType: subagentType ?? summary.agentName ?? null,
-    taskTitle: summary.taskTitle ?? taskTitle ?? null,
-  };
 }
 
 function computeKpis(report: MineReport, inputs: readonly MineSessionInput[]): MineApiKpis {
@@ -311,15 +283,12 @@ export class MineApiService {
       const sig = this.deps.statDbSignature(join(this.conversationsDir, `${hint.conversationId}.db`));
       if (sig) return { id: hint.conversationId, sig };
     }
-    const directSig = this.deps.statDbSignature(join(this.conversationsDir, `${rawQuery}.db`));
-    if (directSig) return { id: rawQuery, sig: directSig };
-    const qLower = rawQuery.toLowerCase();
-    const match = this.deps
-      .listAllConversations(this.conversationsDir)
-      .find((d) => d.conversationId.toLowerCase().startsWith(qLower));
-    return match
-      ? { id: match.conversationId, sig: { signature: match.signature, fileMtimeMs: match.mtimeMs } }
-      : null;
+    return findConversationDbByIdOrPrefix(
+      this.conversationsDir,
+      rawQuery,
+      this.deps.statDbSignature,
+      this.deps.listAllConversations,
+    );
   }
 
   private runCurrentScope(

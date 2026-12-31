@@ -21,7 +21,6 @@ import {
   type SessionSummary,
   type SummaryHint,
 } from "../storage/node-sqlite.ts";
-import { decodeSessionWithBreakdown } from "./breakdown.ts";
 import {
   resolveDefaultExportDir,
   saveBundleToDisk,
@@ -30,6 +29,11 @@ import {
   type DefaultDirSource,
   type TargetDirOptions,
 } from "./bundle-save.ts";
+import {
+  decodeMineSessionInput,
+  findConversationDbByIdOrPrefix,
+  toSessionSummary,
+} from "./session-decode.ts";
 import { findHintByIdOrPrefix } from "./state.ts";
 
 export type BundleExportMode = "md" | "zip" | "json";
@@ -105,33 +109,6 @@ function parseMode(raw: string | undefined | null, allowDir: boolean): BundleSav
     return VALID_SAVE_MODES.has(norm as BundleSaveMode) ? (norm as BundleSaveMode) : null;
   }
   return VALID_COPY_MODES.has(norm as BundleExportMode) ? (norm as BundleExportMode) : null;
-}
-
-function toSessionSummary(conversationId: string, mtimeMs: number, hint: SummaryHint | null | undefined): SessionSummary {
-  const isoFallback = mtimeMs > 0 ? new Date(mtimeMs).toISOString() : "";
-  if (!hint) {
-    return { conversationId, title: conversationId.slice(0, 8), stepCount: 0, lastModifiedTime: isoFallback, workspaceUris: [], parentConversationId: "" };
-  }
-  return {
-    conversationId: hint.conversationId, title: hint.title || hint.conversationId.slice(0, 8),
-    stepCount: hint.stepCount ?? 0, lastModifiedTime: hint.lastModifiedTime || isoFallback,
-    workspaceUris: hint.workspaces, parentConversationId: hint.parentConversationId ?? "",
-    ...(hint.agentName ? { agentName: hint.agentName } : {}),
-    ...(hint.taskTitle ? { taskTitle: hint.taskTitle } : {}),
-  };
-}
-
-function decodeInput(summary: SessionSummary, raw: LiveConversationRaw): MineSessionInput {
-  const parsedTs = summary.lastModifiedTime ? Date.parse(summary.lastModifiedTime) : NaN;
-  const { analysis, toolSteps, breakdown, subagentType, taskTitle } = decodeSessionWithBreakdown(
-    summary.conversationId, raw, Number.isFinite(parsedTs) ? parsedTs : raw.fileMtimeMs, summary.title,
-  );
-  return {
-    summary, analysis, toolSteps, contextBreakdown: breakdown,
-    startedAtMs: raw.stepWindowStats?.startedAtMs ?? null, endedAtMs: raw.stepWindowStats?.endedAtMs ?? null,
-    stepErrorCount: raw.stepWindowStats?.stepErrorCount ?? 0,
-    subagentType: subagentType ?? summary.agentName ?? null, taskTitle: summary.taskTitle ?? taskTitle ?? null,
-  };
 }
 
 function contentTypeForMode(mode: BundleSaveMode): string {
@@ -238,15 +215,18 @@ export class BundleApiService {
     }
     const hintMatch = findHintByIdOrPrefix(hintsMap, query);
     if (hintMatch) return byId.get(hintMatch.conversationId) ?? toSessionSummary(hintMatch.conversationId, 0, hintMatch);
-    const dbSig = this.deps.statDbSignature(join(this.conversationsDir, `${query}.db`));
-    if (dbSig) return toSessionSummary(query, dbSig.fileMtimeMs, undefined);
     const qLower = query.toLowerCase();
+    const directSig = this.deps.statDbSignature(join(this.conversationsDir, `${query}.db`));
+    if (directSig) return toSessionSummary(query, directSig.fileMtimeMs, undefined);
     const prefixMatch = allSummaries.find((s) => s.conversationId.toLowerCase().startsWith(qLower));
     if (prefixMatch) return prefixMatch;
-    const diskMatch = this.deps
-      .listAllConversations(this.conversationsDir)
-      .find((d) => d.conversationId.toLowerCase().startsWith(qLower));
-    return diskMatch ? toSessionSummary(diskMatch.conversationId, diskMatch.mtimeMs, undefined) : null;
+    const diskMatch = findConversationDbByIdOrPrefix(
+      this.conversationsDir,
+      query,
+      this.deps.statDbSignature,
+      this.deps.listAllConversations,
+    );
+    return diskMatch ? toSessionSummary(diskMatch.id, diskMatch.sig.fileMtimeMs, undefined) : null;
   }
 
   private loadOne(summary: SessionSummary): MineSessionInput | null {
@@ -256,7 +236,7 @@ export class BundleApiService {
       this.snapDir,
       { includeLastGenBlob: true },
     );
-    return raw ? decodeInput(summary, raw) : null;
+    return raw ? decodeMineSessionInput(summary, raw) : null;
   }
 
   buildBundlePayload(
