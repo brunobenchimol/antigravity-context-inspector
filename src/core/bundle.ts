@@ -213,6 +213,10 @@ export function buildBundleDocument(params: BuildBundleDocumentParams): BundleDo
   const subagentTree = buildSubagentTree(params.parentInput, sortedDescendants);
   const nodeById = new Map(subagentTree.nodes.map((n) => [n.id, n]));
 
+  const generatedAt = params.generatedAt ?? new Date().toISOString();
+  const parsedGeneratedAt = Date.parse(generatedAt);
+  const nowMs = Number.isFinite(parsedGeneratedAt) ? parsedGeneratedAt : Date.now();
+
   const mine = minePatterns(allInputs, {
     workspaceFilter: "all",
     minTurns: 1,
@@ -222,7 +226,7 @@ export function buildBundleDocument(params: BuildBundleDocumentParams): BundleDo
     sessionIds: [params.rootSessionId],
     baselineT0Override: params.baselineT0Override,
     domainPath: params.domainPath,
-    nowMs: Date.now(),
+    nowMs,
   });
 
   const parentFileName = `${String(1).padStart(padWidth, "0")}-parent-${rootShortId}.md`;
@@ -352,7 +356,7 @@ export function buildBundleDocument(params: BuildBundleDocumentParams): BundleDo
     meta: {
       schemaVersion: BUNDLE_SCHEMA_VERSION,
       inspectorVersion: params.inspectorVersion,
-      generatedAt: params.generatedAt ?? new Date().toISOString(),
+      generatedAt,
       rootSessionId: params.rootSessionId,
       rootShortId,
       requestedSessionId: params.requestedSessionId,

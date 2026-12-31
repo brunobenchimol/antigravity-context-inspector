@@ -326,4 +326,44 @@ describe("bundle CLI args, path resolution, and contextual help", () => {
     expect(helpBundle).toContain("Uso: agy-ctx bundle");
     expect(bundleFlagHelp).toContain("Uso: agy-ctx bundle");
   });
+
+  it("derives generatedAt and mine nowMs deterministically from explicit generatedAt", () => {
+    const parent = makeSessionInput({
+      id: "root0000-1111-2222-3333-444444444444",
+      title: "Deterministic Bundle",
+      startedAtMs: Date.parse("2026-12-01T10:00:00.000Z"),
+    });
+    const fixedTs = "2026-12-15T12:34:56.000Z";
+    const docA = buildBundleDocument({
+      requestedSessionId: parent.summary.conversationId,
+      rootSessionId: parent.summary.conversationId,
+      climbedToParent: false,
+      inspectorVersion: "1.5.1-dev",
+      generatedAt: fixedTs,
+      parentInput: parent,
+      descendantInputs: [],
+    });
+    const docB = buildBundleDocument({
+      requestedSessionId: parent.summary.conversationId,
+      rootSessionId: parent.summary.conversationId,
+      climbedToParent: false,
+      inspectorVersion: "1.5.1-dev",
+      generatedAt: fixedTs,
+      parentInput: parent,
+      descendantInputs: [],
+    });
+    expect(docA.meta.generatedAt).toBe(fixedTs);
+    expect(docB.meta.generatedAt).toBe(fixedTs);
+    expect(docA.mine.header).toEqual(docB.mine.header);
+
+    const docDefault = buildBundleDocument({
+      requestedSessionId: parent.summary.conversationId,
+      rootSessionId: parent.summary.conversationId,
+      climbedToParent: false,
+      inspectorVersion: "1.5.1-dev",
+      parentInput: parent,
+      descendantInputs: [],
+    });
+    expect(Number.isFinite(Date.parse(docDefault.meta.generatedAt))).toBe(true);
+  });
 });
