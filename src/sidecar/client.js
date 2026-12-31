@@ -337,7 +337,7 @@ function render() {
     el("btnTurnsLast12").classList.toggle("active", !eventsOnly);
     el("btnTurnsEvents").classList.toggle("active", eventsOnly);
     el("turnsTitle").textContent = eventsOnly ? "Event Turns" : "Last 12 Turns";
-    const visibleTurns = (eventsOnly ? s.turns.filter((t) => t.event !== "NORMAL") : s.turns.slice(-12))
+    const visibleTurns = (eventsOnly ? s.turns.filter((t) => t.event !== "NORMAL" || t.genIdx === 0) : s.turns.slice(-12))
       .slice()
       .reverse();
     el("turnsBody").innerHTML =

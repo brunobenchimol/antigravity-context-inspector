@@ -34,7 +34,7 @@ jobs:
         run: bun run build:plugin
 
       - name: Verify built plugin assets
-        run: test -f dist/plugin/sidecars/monitor/main.mjs && test -f dist/plugin/sidecars/monitor/bundle-ui.js
+        run: test -f dist/plugin/sidecars/monitor/main.mjs && test -f dist/plugin/sidecars/monitor/bundle-ui.js && test -f dist/plugin/sidecars/monitor/ttl-curve-ui.js
 
       - name: Package zip and SHA256SUMS
         shell: bash
