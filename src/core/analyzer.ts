@@ -1,4 +1,5 @@
 import type { GenTurnTelemetry } from "./gen-metadata.ts";
+import { CACHE_TTL_MS, LONG_CONTEXT_THRESHOLD } from "./live-metrics.ts";
 import type { ToolStepRecord } from "./steps.ts";
 import {
   computeStrictTurnGapMs,
@@ -117,8 +118,6 @@ export interface AggregateReport {
 }
 
 const COMPACTION_DROP_THRESHOLD = 5_000;
-const LONG_CONTEXT_THRESHOLD = 200_000;
-const CACHE_TTL_MS = 300_000; // 5 minutos
 
 export interface AnalyzeSessionOptions {
   plannerTimestamps?: ReadonlyMap<number, StepTimestampRecord>;

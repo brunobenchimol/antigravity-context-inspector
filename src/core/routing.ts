@@ -1,4 +1,5 @@
 import type { SessionAnalysis } from "./analyzer.ts";
+import { LONG_CONTEXT_THRESHOLD } from "./live-metrics.ts";
 
 export interface RoutingBucketStats {
   label: string;
@@ -29,8 +30,6 @@ export interface RoutingComparisonReport {
   fixedModelBreakdown: RoutingBucketStats[];
   peakMatchedBuckets: RoutingBucketStats[];
 }
-
-const LONG_CONTEXT_THRESHOLD = 200_000;
 
 function buildRoutingBucket(label: string, sessions: SessionAnalysis[]): RoutingBucketStats {
   const n = sessions.length;

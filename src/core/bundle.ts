@@ -1,25 +1,13 @@
-import type { SessionSummary } from "../storage/driver.ts";
-import type { SessionAnalysis } from "./analyzer.ts";
 import { analyzeContextBreakdown, type ContextBreakdown } from "./context-breakdown.ts";
-import {
-  buildInlineScriptsReport,
-  extractInlineScriptEvents,
-  type InlineScriptsReport,
-} from "./inline-scripts.ts";
-import { minePatterns, type MineReport, type MineSessionInput } from "./mine.ts";
-import {
-  buildSessionHygiene,
-  type HygieneAlertCode,
-  type HygieneAlertSeverity,
-  type SessionHygieneReport,
-} from "./session-hygiene.ts";
+import { buildInlineScriptsReport, extractInlineScriptEvents } from "./inline-scripts.ts";
+import { minePatterns, type MineSessionInput } from "./mine.ts";
+import { buildSessionHygiene } from "./session-hygiene.ts";
 import {
   normalizeRoleTag,
   normalizeTaskTitle,
   resolveSubagentDisplayLabel,
 } from "./subagent-labels.ts";
-import { buildSubagentTree, type SubagentTreeReport } from "./subagent-tree.ts";
-
+import { buildSubagentTree } from "./subagent-tree.ts";
 import {
   buildBundleBaseName,
   DEFAULT_SLUG_MAX_LEN,
@@ -27,137 +15,38 @@ import {
   slugifyBundleSegment,
   type ResolvedBundleFamily,
 } from "./bundle-family.ts";
+import {
+  BUNDLE_JSON_FILE_NAME,
+  BUNDLE_SCHEMA_VERSION,
+  OVERVIEW_FILE_NAME,
+  type BuildBundleDocumentParams,
+  type BundleDocument,
+  type BundleFileEntry,
+  type BundleHygieneMatrixRow,
+  type BundleMeta,
+  type BundleOverview,
+  type BundleOverviewKpis,
+  type BundleSessionEntry,
+} from "./bundle-types.ts";
 
 export {
   buildBundleBaseName,
+  BUNDLE_JSON_FILE_NAME,
+  BUNDLE_SCHEMA_VERSION,
   DEFAULT_SLUG_MAX_LEN,
+  OVERVIEW_FILE_NAME,
   resolveBundleFamily,
   slugifyBundleSegment,
+  type BuildBundleDocumentParams,
+  type BundleDocument,
+  type BundleFileEntry,
+  type BundleHygieneMatrixRow,
+  type BundleMeta,
+  type BundleOverview,
+  type BundleOverviewKpis,
+  type BundleSessionEntry,
   type ResolvedBundleFamily,
 };
-
-export const BUNDLE_SCHEMA_VERSION = 1;
-export const OVERVIEW_FILE_NAME = "00-overview.md";
-export const BUNDLE_JSON_FILE_NAME = "bundle.json";
-
-export interface BundleFileEntry {
-  name: string;
-  bytes: number;
-}
-
-export interface BundleMeta {
-  schemaVersion: 1;
-  inspectorVersion: string;
-  generatedAt: string;
-  rootSessionId: string;
-  rootShortId: string;
-  requestedSessionId: string;
-  climbedToParent: boolean;
-  totalSessions: number;
-  compact: boolean;
-  files: BundleFileEntry[];
-}
-
-export interface BundleHygieneMatrixRow {
-  role: "parent" | "subagent";
-  depth: number;
-  conversationId: string;
-  shortId: string;
-  displayLabel: string;
-  fileName: string;
-  primaryModel: string | null;
-  models: string[];
-  turns: number;
-  t0Fresh: number;
-  peakContextTokens: number;
-  currentContextTokens: number;
-  step0Subagent: boolean;
-  step0Probe: boolean;
-  inlineScriptPct: number;
-  paginatedReadsCount: number;
-  paginatedReadsTokens: number;
-  paginatedShareOfContext: number;
-  duplicateReadsCount: number;
-  duplicateReadsTokens: number;
-  duplicateSharePct: number;
-  cacheBustCount: number;
-  ttlCacheBustCount: number;
-  errorCount: number;
-  warnCount: number;
-  highCount: number;
-  badges: Array<{ code: HygieneAlertCode; severity: HygieneAlertSeverity }>;
-}
-
-export interface BundleOverviewKpis {
-  parentCount: number;
-  subagentCount: number;
-  zeroTurnCount: number;
-  totalTurns: number;
-  startedAtMs: number | null;
-  endedAtMs: number | null;
-  wallClockMs: number | null;
-  sumDurationMs: number;
-  parallelismRatio: number | null;
-  parentPeakContextTokens: number;
-  maxChildPeakContextTokens: number;
-  totalFreshInput: number;
-  totalCacheRead: number;
-  totalOutput: number;
-  totalThinking: number;
-  totalReply: number;
-  cacheHitRatio: number;
-  mcpCalls: number;
-  writeCalls: number;
-  shellCalls: number;
-  errorCount: number;
-}
-
-export interface BundleOverview {
-  kpis: BundleOverviewKpis;
-  subagentTree: SubagentTreeReport;
-  hygieneMatrix: BundleHygieneMatrixRow[];
-}
-
-export interface BundleSessionEntry {
-  role: "parent" | "subagent";
-  depth: number;
-  parentId: string | null;
-  fileName: string;
-  displayLabel: string;
-  taskTitle: string | null;
-  agentName: string | null;
-  startedAtMs: number | null;
-  endedAtMs: number | null;
-  durationMs: number | null;
-  errorCount: number;
-  summary: SessionSummary;
-  analysis: SessionAnalysis;
-  contextBreakdown: ContextBreakdown;
-  sessionHygiene: SessionHygieneReport;
-  inlineScripts: InlineScriptsReport;
-}
-
-export interface BundleDocument {
-  meta: BundleMeta;
-  overview: BundleOverview;
-  mine: MineReport;
-  sessions: BundleSessionEntry[];
-}
-
-export interface BuildBundleDocumentParams {
-  requestedSessionId: string;
-  rootSessionId: string;
-  climbedToParent: boolean;
-  inspectorVersion: string;
-  generatedAt?: string;
-  compact?: boolean;
-  parentInput: MineSessionInput;
-  descendantInputs: readonly MineSessionInput[];
-  depthById?: ReadonlyMap<string, number>;
-  parentById?: ReadonlyMap<string, string | null>;
-  baselineT0Override?: number;
-  domainPath?: string;
-}
 
 function resolveSessionTimestamps(input: MineSessionInput): {
   startedAtMs: number | null;

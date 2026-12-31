@@ -2,6 +2,7 @@ import type { SessionAnalysis } from "./analyzer.ts";
 import type { ToolStepRecord } from "./steps.ts";
 
 export const CACHE_TTL_MS = 300_000;
+export const LONG_CONTEXT_THRESHOLD = 200_000;
 export const DEFAULT_CONTEXT_LIMIT = 1_000_000;
 
 export type ContextZone = "SAUDAVEL" | "APROXIMANDO_200K" | "LONG_CONTEXT" | "EVICTION_RISK";
