@@ -263,7 +263,7 @@ export function analyzeSession(
         quadraticTokenCost: 0,
       };
       entry.calls += 1;
-      if (s.hasError) entry.errors += 1;
+      if (s.isError ?? (s.hasError || s.status === 4 || s.status === 7)) entry.errors += 1;
       entry.totalResultBytes += s.resultBytes;
       entry.totalArgsBytes += s.argsBytes;
       entry.attributedDeltaTokens += attributedDelta;
@@ -298,7 +298,7 @@ export function analyzeSession(
       quadraticTokenCost: 0,
     };
     entry.calls += 1;
-    if (s.hasError) entry.errors += 1;
+    if (s.isError ?? (s.hasError || s.status === 4 || s.status === 7)) entry.errors += 1;
     entry.totalResultBytes += s.resultBytes;
     entry.totalArgsBytes += s.argsBytes;
     paretoMap.set(s.toolName, entry);
@@ -359,7 +359,7 @@ export function analyzeSession(
     cacheBustCount: turns.filter((t) => t.event === "CACHE_BUST" || t.event === "CACHE_BUST_IDLE").length,
     ttlCacheBustCount: turns.filter((t) => t.event === "CACHE_BUST_IDLE").length,
     compactionCount: turns.filter((t) => t.event === "COMPACTION").length,
-    longContextTurns: turns.filter((t) => t.totalInputTokens > LONG_CONTEXT_THRESHOLD).length,
+    longContextTurns: turns.filter((t) => t.totalInputTokens >= LONG_CONTEXT_THRESHOLD).length,
     turns,
     toolPareto: [...paretoMap.values()].sort((a, b) => b.quadraticTokenCost - a.quadraticTokenCost),
     topInjections: hotspots.sort((a, b) => b.quadraticTokenCost - a.quadraticTokenCost).slice(0, 15),

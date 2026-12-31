@@ -132,4 +132,51 @@ describe("forensic session analyzer", () => {
     expect(fixedBucket.weightedCacheHitRatio).toBeGreaterThan(orchBucket.weightedCacheHitRatio);
   });
 
+  test("contabiliza isError (status 4 e exit code != 0) em toolPareto.errors e usa >= 200k em longContextTurns", () => {
+    const turns: GenTurnTelemetry[] = [
+      makeTurn({ genIdx: 0, stepIndices: [1, 2], freshInputTokens: 199_999, cacheReadTokens: 0 }),
+      makeTurn({ genIdx: 1, stepIndices: [3, 4], freshInputTokens: 1, cacheReadTokens: 199_999 }),
+      makeTurn({ genIdx: 2, stepIndices: [5, 6], freshInputTokens: 500, cacheReadTokens: 200_000 }),
+    ];
+
+    const tools: ToolStepRecord[] = [
+      // Passo antes de delta positivo com status: 4 e hasError: false
+      makeTool({
+        stepIdx: 2,
+        toolName: "read_file",
+        status: 4,
+        hasError: false,
+        genIdxRef: 0,
+      }),
+      // Passo antes de delta positivo com isError: true (ex.: run_command exit != 0) e hasError: false
+      makeTool({
+        stepIdx: 4,
+        toolName: "run_command",
+        status: 3,
+        hasError: false,
+        isError: true,
+        genIdxRef: 1,
+      }),
+      // Passo no último turno (fora de hotspot positivo) com isError: true
+      makeTool({
+        stepIdx: 6,
+        toolName: "edit_file",
+        status: 7,
+        hasError: false,
+        genIdxRef: 2,
+      }),
+    ];
+
+    const res = analyzeSession(
+      { conversationId: "test-err-lc", title: "Teste Regressão", lastModifiedTime: "2026-12-30" },
+      turns,
+      tools,
+    );
+
+    expect(res.longContextTurns).toBe(2); // 200_000 e 200_500 contam; 199_999 não conta
+    expect(res.toolPareto.find((p) => p.toolName === "read_file")?.errors).toBe(1);
+    expect(res.toolPareto.find((p) => p.toolName === "run_command")?.errors).toBe(1);
+    expect(res.toolPareto.find((p) => p.toolName === "edit_file")?.errors).toBe(1);
+  });
+
 });
