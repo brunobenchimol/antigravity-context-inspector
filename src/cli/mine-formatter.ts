@@ -7,6 +7,7 @@ import {
 import { formatMineInlineScriptsMd } from "./inline-scripts-formatter.ts";
 import { formatSubagentTreesMd } from "./subagent-formatter.ts";
 
+export { formatMineHelp } from "./help.ts";
 export {
   executeMineReport,
   loadMineSessionInput,
@@ -20,27 +21,6 @@ const fmtPct = (r: number): string => `${(r * 100).toFixed(1)}%`;
 const escMd = (s: string): string => s.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 const fmtDateShort = (iso: string | null): string => (iso ? iso.slice(0, 10) : "—");
 const shortId = (id: string): string => id.slice(0, 8);
-
-export function formatMineHelp(): string {
-  return `Uso: agy-ctx mine [opções]
-
-Mineração empírica offline de padrões de uso (ociosidade de prefixo/MCP, comandos,
-co-edições, Passo 0 e placar de leituras na janela ativa).
-
-Opções:
-  --sessions <id1,id2,...>   Filtra IDs/prefixos específicos diretamente (ignora --days e --min-turns)
-  --with-subagents           Com --sessions, expande filhos diretos e anexa Árvore de Subagentes & Rollup
-  --expand-inline-scripts    Anexa drilldown GROUP BY de comandos em buckets inline (*:inline_script, ps:inventory)
-  --workspace <all|nome>     Filtro case-insensitive por workspace (padrão: all)
-  --min-turns <N>            Mínimo de turnos gen_metadata por sessão (padrão: 5)
-  --days <N>                 Filtra sessões modificadas nos últimos N dias
-  --baseline-t0 <N>          Sobrescreve o baseline T0 Fresh (padrão: mediana NO_WORKSPACE >=3 ou 19,822)
-  --domain-path <substr>     Habilita bit HAS_DOMAIN_PATH para arquivos contendo <substr>
-  --include-subagents        Inclui subtrajetórias com parentConversationId
-  --data-dir <caminho>       Sobrescreve o diretório ~/.gemini/antigravity
-  --format md|json           Formato de saída (padrão: md)
-  -h, --help                 Exibe esta ajuda sem varrer a base`;
-}
 
 const MAX_MINE_SESSION_LABEL_LEN = 72;
 
